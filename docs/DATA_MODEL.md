@@ -444,6 +444,12 @@ V1 沿用 babble：**逐条记录比 `updatedAt`，取较新的整条**；时间
 - `note`：备注里第一行有命中的那一行（原文），没有就是 `''`（页面照常显示备注的第一行）
 - `highlight(text, query)` → `[{ text, hit }]`：拼起来就是原文，命中的部分 `hit: true`。逐字折（和 `normName` 同一套），一个字折成几个字（「㎏」→「kg」）时只命中一部分也标整个字；极少数要连起来才折得成的写法搜得到、标不出来
 
+## AI 导入（第 17 步）
+
+- 本机设置 `picknest.local.ai = { key: 'sk-…' | '', model: 'gpt-5' | …, preset: 'accurate' | 'cheap' | 'custom' }`：只在这台设备上，不同步、不进备份、不进同步码；删除 = 清空
+- 导入的结果不是一条记录：它填进编辑食谱的页面（和草稿一样存在 `picknest.draft.recipe.new`），用户保存时才变成 `recipes` 里的一条；`source` 是贴的链接（有的话），备注里不写「AI」之类的东西
+- 返回的形状（严格 JSON Schema，`additionalProperties: false`，所有字段都 required，可以为空的用 `null`）：`{ isRecipe, name, servings, ingredients: [{ name, qty, unit, note, optional }], steps: [string], tags: { cuisine: [string], style: [string] }, source, warnings: [string] }`；读进来再经过 `normalizeRecipe` / `normalizeTags`（预设的字认成键）
+
 ## 本机设置 picknest.local（不同步）
 
 ```js
