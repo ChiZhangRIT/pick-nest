@@ -58,11 +58,14 @@
 
 /* 装到主屏幕的 App（iOS 26）：系统在状态栏下面画一条渐变的模糊，盖到安全区下面大约 34pt（截图：1179×2556 @3x = 393×852 pt，
    安全区 59 pt；第一行「编辑」「＋ 新增清单」的字在 73–89 pt、中心 81 pt，糊了；到 ~93 pt 底色才完全回到原样；大标题在 108–138 pt，清楚）。
-   第一行往下让 24px：字到 97–113 pt，离模糊的下沿还有几 pt。只在有状态栏挡着的时候让（安全区是 0 的横屏、Mac 上装的 App 窗口不让：
-   乘 1000 再和 24px 取小，安全区只要不是 0 就是 24px）；Safari 标签页里不是 standalone，不变 */
+   第一行往下让 32px：字到 105–121 pt，离模糊的下沿（~93 pt）留 10 pt 余量（24px 时只差 4 pt，设备、系统版本一变就可能又糊了）。
+   只在有状态栏挡着的时候让（安全区是 0 的横屏、Mac 上装的 App 窗口不让：乘 1000 再和 32px 取小，安全区只要不是 0 就是 32px）；
+   Safari 标签页里不让。认「装好的 App」两样都看：CSS 的 display-mode（程序坞上的 App），和 boot.js 按 navigator.standalone
+   （iPhone、iPad 主屏幕上的 App；有的 iOS 版本 display-mode 认不出来）写在 <html> 上的 data-standalone */
 @media (display-mode: standalone) {
-  :root { --top-clear: min(24px, var(--safe-top) * 1000); }
+  :root { --top-clear: min(32px, var(--safe-top) * 1000); }
 }
+:root[data-standalone] { --top-clear: min(32px, var(--safe-top) * 1000); }
 
 /* ---------- 基础 ---------- */
 * { box-sizing: border-box; }
