@@ -9,7 +9,7 @@
      --hl 搜索命中的字的底色  --sel 双栏时左栏选中的那一行的底色
    外壳给的钩子：body[data-layout=phone|side|two]、body[data-route=<页面名>]、body[data-tabs=1|0]、#main[data-panes=1|2]；
    页面容器 section.pane.view.view-<名字>（双栏时 .pane-list / .pane-detail，一栏 .pane-main）。
-   通用组件：.navbar .back .push-nav .nb-title（推入的页面：返回 · 标题 · 操作）| .page-head .toolbar .tb-btn .lt | .page .row | .btn(.primary .ghost .danger .danger-fill .small .block) .icon-btn .link-btn
+   通用组件：.navbar .back .push-nav .nb-title（推入的页面：返回 · 标题 · 操作）| .top-bar .toolbar .tb-btn（顶层页面吸顶的第一行）.page-head .lt | .page .row | .btn(.primary .ghost .danger .danger-fill .small .block) .icon-btn .link-btn
              .card .group .group-row(.go .sel) .group-h .group-foot | .seg | .chips .chip | .tag（「已归档」这种小标记）| .sec-toggle .sec-chev（折叠的一组）| .empty .detail-empty
              .sync-badge(.ok .wait .warn .err .off)（同步状态的小标签，ui/syncBadge.js）
              .list-tile .tint-<色调>（清单的图标方块，ui/listTile.js；色调的深浅两套在 --tint-*，大小由各处的类给：.list-icon .lp-icon .sr-list-ic .list-chip-ic .le-preview .sf-ic .sf-opt-ic）
@@ -32,9 +32,9 @@
   --tint-rose-bg: #f8e4e8; --tint-rose-fg: #ad3656;    --tint-amber-bg: #f7ebcf; --tint-amber-fg: #94600a;
   --tint-clay-bg: #f6e4da; --tint-clay-fg: #ac4f27;    --tint-graphite-bg: #e9eae6; --tint-graphite-fg: #4b524c;
   --radius: 12px; --radius-btn: 10px;
-  /* 顶上让开多少：--safe-top 是状态栏 / 刘海（安全区），--top-clear 是装到主屏幕的 App 里状态栏下面再空出的一截（见下面 :root[data-standalone]，boot.js 写的），
-     --top-inset 是两个加起来。页面、顶栏、侧栏、面板、滚动定位一律用 --top-inset，不要再直接写 env(safe-area-inset-top) */
-  --safe-top: env(safe-area-inset-top, 0px); --top-clear: 0px; --top-inset: calc(var(--safe-top) + var(--top-clear));
+  /* 顶上让开多少：状态栏 / 刘海（安全区）。页面、顶栏、侧栏、面板、滚动定位一律用 --top-inset，不要再直接写 env(safe-area-inset-top)。
+     主屏幕 App 里状态栏下面那条模糊不靠这里空出一截来躲：每个画面最上面一行是吸顶的栏（.top-bar、.lp-nav），见下面「顶层页面」 */
+  --top-inset: env(safe-area-inset-top, 0px);
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "PingFang TC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
   color-scheme: light;
 }
@@ -54,19 +54,6 @@
   --tint-rose-bg: #3a1e27; --tint-rose-fg: #f093aa;    --tint-amber-bg: #382b12; --tint-amber-fg: #efbb62;
   --tint-clay-bg: #3a2419; --tint-clay-fg: #ef9c76;    --tint-graphite-bg: #2a2e2a; --tint-graphite-fg: #c5cbc3;
   color-scheme: dark;
-}
-
-/* 装到主屏幕的 App（iOS 26）：系统在状态栏下面画一条渐变的模糊，盖到安全区下面大约 34pt（截图：1179×2556 @3x = 393×852 pt，
-   安全区 59 pt；第一行「编辑」「＋ 新增清单」的字在 73–89 pt、中心 81 pt，糊了；到 ~93 pt 底色才完全回到原样；大标题在 108–138 pt，清楚）。
-   模糊是渐变的：同一个字上面糊得厉害、下面轻（字的边缘 75 pt 处散开约 9 px，87 pt 处还有约 2.7 px，清楚的字约 1 px），往下推到 ~93 pt 才没了。
-   第一行往下让 24px：字到 97–113 pt，刚好在模糊的下沿下面、留 ~4 pt。32px（字到 105 pt）用户在手机上看让得太多（2026-11-29），
-   再少就会碰到模糊的尾巴。
-   只看 boot.js 写在 <html> 上的 data-standalone（iPhone、iPad 主屏幕上的 App；Safari 标签页、Mac 程序坞上的 App 没有）。
-   不要再拿安全区是不是 0 来判断：以前乘 1000 再和让开的距离取小，2026-11-29 的截图上字还在 73–89 pt，一直没让开——
-   状态栏样式是 default，网页可能从状态栏下面才开始（安全区是 0），模糊照样盖在网页最上面。iPhone 横屏没有状态栏，不让 */
-:root[data-standalone] { --top-clear: 24px; }
-@media (orientation: landscape) and (max-height: 500px) {
-  :root[data-standalone] { --top-clear: 0px; }
 }
 
 /* ---------- 基础 ---------- */
@@ -113,7 +100,9 @@ body[data-layout="phone"][data-tabs="1"] #tabs {
 /* ---------- 宽屏（≥720，iPad、Mac）：侧栏 + 内容栏，各自滚动；≥1000 时首页 / 「商店」和选中的那一张 / 那一家并排（照 babble） ---------- */
 @media (min-width: 720px) {
   .app { display: grid; grid-template-columns: 228px minmax(0, 1fr); height: 100vh; height: 100dvh; }
-  #side { display: flex; flex-direction: column; gap: 6px; padding: calc(18px + var(--top-inset)) 12px calc(16px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  /* 侧栏整个吸在顶上（position: sticky; top: 0，整页本来就不滚，位置不变）：最上面这一截也是吸顶、底色不透明的，
+     iOS 26 主屏幕上的 App 才不在侧栏上面画状态栏下面那条模糊（见「顶层页面」的 .top-bar） */
+  #side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 6px; padding: calc(18px + var(--top-inset)) 12px calc(16px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
     background: var(--side-bg); border-right: 1px solid var(--line); min-height: 0; overflow-y: auto; }
   #side > * { flex-shrink: 0; }
   #main { display: flex; min-width: 0; min-height: 0; height: 100%; }
@@ -124,12 +113,13 @@ body[data-layout="phone"][data-tabs="1"] #tabs {
   #main[data-panes="2"] .pane-list { flex: 0 0 clamp(330px, 32vw, 400px); border-right: 1px solid var(--line); }
   #main[data-panes="2"] .pane-detail { flex: 1 1 auto; }
 }
-/* 双栏右边还没选的时候 */
-.detail-empty { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 40px 24px; color: var(--muted); text-align: center; }
+/* 双栏右边还没选的时候：上面一行空的吸顶栏（app.js），图标和那句话在下面剩的地方居中，不多出一截能滚 */
+.detail-empty { min-height: calc(100% - 44px - var(--top-inset)); display: grid; place-content: center; justify-items: center; gap: 14px; padding: 40px 24px; color: var(--muted); text-align: center; }
 .detail-empty img { width: 96px; height: 96px; border-radius: 22.37%; box-shadow: var(--shadow-card); }   /* 图标的圆角和系统一样（22.37%） */
 .detail-empty p { max-width: 20em; line-height: 1.6; }
 /* 双栏左边：窄一点，标题收一点 */
 .pane-list .page-head { padding-left: 18px; padding-right: 18px; }
+.pane-list .toolbar { padding-left: 12px; padding-right: 12px; }
 .pane-list .lt { font-size: 30px; }
 .pane-list .page { padding-left: 14px; padding-right: 14px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 14px; }
@@ -144,10 +134,16 @@ body[data-layout="phone"][data-tabs="1"] #tabs {
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
 .side-foot > .sync-badge { align-self: flex-start; margin: 0 10px; white-space: normal; }
 
-/* ---------- 顶层页面的大标题；上面可以有一行按钮（.toolbar，占掉原来留空的 44px） ---------- */
-.page-head { max-width: 720px; margin: 0 auto; padding: calc(44px + var(--top-inset)) 20px 10px; }
-.page-head:has(> .toolbar) { padding-top: var(--top-inset); }
-.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 4px; min-height: 44px; margin: 0 -6px; }
+/* ---------- 顶层页面（首页「清单」、「商店」、「食谱」、「日历」、设置）：最上面一行吸顶的栏（.top-bar > .toolbar，ui/dom.js 的 topBar），下面是大标题 ---------- */
+/* 每个画面最上面一行都是吸顶的栏，从 top: 0 贴着最上面、底色不透明（推入的页面是 .lp-nav）：iOS 26 装到主屏幕的 App 看到最上面有吸顶 / 固定的栏，
+   就不在状态栏下面画那条渐变的模糊（不然第一行的字被糊掉；照 house-ledger 的 .topbar）。以前在主屏幕 App 里把第一行往下推一截来躲，用户嫌难看（2026-11-29）。
+   栏是这一栏（.pane）的直接子元素、铺满它的宽，才一直吸得住（双栏时在左栏里吸）；自己从最上面铺到按钮下面（padding-top 是 --top-inset），
+   滚上去的内容从它下面过。不能指望安全区不是 0（主屏幕 App 的网页可能从状态栏下面才开始），所以栏自己就有 44px 高；没有按钮的设置也有这一行，大标题和别的页面一样高 */
+.top-bar { position: sticky; top: 0; z-index: 16; padding-top: var(--top-inset); background: var(--bg); }
+/* 按钮限宽居中、和下面的大标题对齐：.page-head 左右留 20px，按钮自己左右各有 6px 的点按区，所以这里留 14px */
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 4px; min-height: 44px; max-width: 720px; margin: 0 auto; padding: 0 14px; }
+/* 大标题紧接着吸顶的栏：滚到它（日历点「今天」回到顶上）时让开上面的栏 */
+.page-head { max-width: 720px; margin: 0 auto; padding: 0 20px 10px; scroll-margin-top: calc(44px + var(--top-inset)); }
 .tb-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 6px; border: 0; background: none; color: var(--accent-text); font-size: 16px; font-weight: 500; }
 .tb-btn .ic { width: 20px; height: 20px; }
 .lt { font-size: 34px; font-weight: 700; letter-spacing: .04em; line-height: 1.2; }
@@ -177,8 +173,10 @@ body[data-layout="phone"][data-tabs="1"] #tabs {
 /* iPhone 横过来时刘海那一侧要让开：右边总要；左边只在单栏时（宽屏时侧栏已经让开了） */
 .page { padding-right: max(16px, env(safe-area-inset-right)); }
 .page-head { padding-right: max(20px, env(safe-area-inset-right)); }
+.toolbar { padding-right: max(14px, calc(env(safe-area-inset-right) - 6px)); }   /* 按钮的字和大标题一样让到刘海外面 */
 body[data-layout="phone"] .page { padding-left: max(16px, env(safe-area-inset-left)); }
 body[data-layout="phone"] .page-head { padding-left: max(20px, env(safe-area-inset-left)); }
+body[data-layout="phone"] .toolbar { padding-left: max(14px, calc(env(safe-area-inset-left) - 6px)); }
 
 /* ---------- 按钮 ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 8px 16px; border-radius: var(--radius-btn);
@@ -261,7 +259,7 @@ a.sync-badge::after { content: ""; position: absolute; inset: -8px -6px; }   /* 
 
 /* ---------- 空状态、出错 ---------- */
 .empty { padding: 48px 24px; text-align: center; color: var(--muted); }
-.safe-mode { margin-top: calc(24px + var(--top-inset)); }
+.safe-mode { margin-top: 8px; }   /* 上面是一行空的吸顶栏（app.js 的 safeMode），已经让开了状态栏 */
 .safe-mode > * + * { margin-top: 10px; }
 .safe-mode .row { margin-top: 14px; }
 
@@ -287,7 +285,7 @@ dialog.confirm .sheet-head:has(> h2:empty) { display: none; }
 dialog.confirm .sheet-body { padding-top: 22px; }
 @media (max-width: 719px) {
   /* dvh：Safari 标签页里工具栏露出来时 vh 比看得见的高，高的面板会把顶上的 ✕ 顶到状态栏下面 */
-  /* 主屏幕 App 里高的面板顶上的标题、✕ 也不能进状态栏下面模糊的那一截：最高到 --top-inset 下面（Safari 标签页里 92dvh 本来就更矮，不变） */
+  /* 高的面板顶上的标题、✕ 不进状态栏 / 刘海：最高到 --top-inset 下面（一般 92dvh 本来就更矮） */
   dialog.sheet, dialog.sheet.wide, dialog.sheet.confirm { width: 100vw; max-width: 100vw; max-height: 92vh; max-height: min(92dvh, calc(100dvh - var(--top-inset))); margin: auto 0 0; border-radius: 16px 16px 0 0; }
   .sheet-foot .btn { flex: 1; }
 }
@@ -360,7 +358,7 @@ body[data-layout="phone"][data-tabs="1"] #toast { bottom: calc(68px + env(safe-a
 .lp-banner .btn { flex: none; }
 
 /* 顶栏（返回、⋯）和快速添加都吸在顶上（手机整页滚动、宽屏内容栏滚动都一样）：长清单滚下去也能返回、打开菜单。
-   刘海（和主屏幕 App 里状态栏下面模糊的那一截，--top-inset）由顶栏让开：顶栏的底色不透明、从最上面铺到按钮下面，滚上去的内容不会从那一截透出来；
+   刘海（--top-inset）由顶栏让开：顶栏的底色不透明、从 top: 0 铺到按钮下面，滚上去的内容不会从那一截透出来（主屏幕 App 也就不画顶上的模糊，见「顶层页面」的 .top-bar）；
    快速添加贴在顶栏下面（顶栏的高度写死，两条才对得齐）；滚下去以后快速添加下面一条线（.stuck，页面算） */
 .lp-nav { position: sticky; top: 0; z-index: 16; height: calc(48px + var(--top-inset)); background: var(--bg); }
 .add-bar { position: sticky; top: calc(48px + var(--top-inset)); z-index: 15; padding-top: 10px; padding-bottom: 8px; background: var(--bg); }
@@ -894,7 +892,7 @@ p.rcp-source { color: var(--ink-2); overflow-wrap: anywhere; }
 /* 一栏要写明 minmax(0, 1fr)：默认的 auto 一栏会被不折行的「几人份 · 备注」撑宽，手机上整周横着溢出，每天的「+」被挤到屏幕外 */
 .plan-week { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 /* 挪过去以后滚到那一天（views/plan.js 的 follow）：下面让开提示条（手机上还有底栏） */
-.plan-day { margin-top: 10px; scroll-margin: calc(8px + var(--top-inset)) 0 calc(84px + env(safe-area-inset-bottom)); }   /* 上面让开状态栏（滚到今天时） */
+.plan-day { margin-top: 10px; scroll-margin: calc(52px + var(--top-inset)) 0 calc(84px + env(safe-area-inset-bottom)); }   /* 上面让开吸顶的栏（44px，滚到今天时） */
 body[data-layout="phone"][data-tabs="1"] .plan-day { scroll-margin-bottom: calc(148px + env(safe-area-inset-bottom)); }   /* 底栏 + 提示条（加了菜马上有）上面 */
 .pd-head { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-left: 4px; }
 .pd-title { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin: 0; font-size: 16px; font-weight: 650; }

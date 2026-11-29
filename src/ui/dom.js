@@ -1,5 +1,5 @@
 // 界面小工具：建元素（文字一律用 textContent，不拼 HTML：清单名、商品名、粘贴的链接都是用户内容）、图标、提示条、面板、确认框、
-// 推入的页面的顶栏、↑↓ 按完让按钮留在手指下面、在点按里马上换页的链接、复制、下载。
+// 顶层页面吸顶的第一行（键盘给的焦点被吸顶的栏挡住时滚出来）、推入的页面的顶栏、↑↓ 按完让按钮留在手指下面、在点按里马上换页的链接、复制、下载。
 import { t } from '../i18n.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -211,10 +211,10 @@ function announce(msg) {
   setTimeout(() => { live.textContent = String(msg); }, 100);
 }
 
-// 提示条要让开的按钮：手机底栏、页面底部的按钮条、顶栏。页面里别的固定按钮可以加 data-toast-avoid
-const TOAST_AVOID = '#tabs, .bottom-bar, .navbar, [data-toast-avoid]';
+// 提示条要让开的按钮：手机底栏、页面底部的按钮条、顶栏（推入的页面的 .navbar、顶层页面的 .top-bar）。页面里别的固定按钮可以加 data-toast-avoid
+const TOAST_AVOID = '#tabs, .bottom-bar, .navbar, .top-bar, [data-toast-avoid]';
 let safeProbe = null;
-/** 顶上要让开多高（刘海 / 灵动岛，主屏幕 App 里还有状态栏下面模糊的那一截：styles.css 的 --top-inset）：只能在 CSS 里算，放一个看不见的元素量一下 */
+/** 顶上要让开多高（状态栏 / 刘海 / 灵动岛：styles.css 的 --top-inset）：只能在 CSS 里算，放一个看不见的元素量一下 */
 function safeTop() {
   if (!safeProbe || !safeProbe.isConnected) {
     safeProbe = h('div', { 'aria-hidden': 'true', style: { position: 'fixed', top: '0', left: '0', width: '0', height: 'var(--top-inset, env(safe-area-inset-top, 0px))', visibility: 'hidden', pointerEvents: 'none' } });
@@ -372,6 +372,33 @@ export function keepUnderFinger(ctx, main, fid, fn) {
  * 那时 ctx.back 去的就是它。读屏念的和按了去的地方要一样
  */
 export const backText = (ctx, fallback) => h('span.back-label', null, ctx && typeof ctx.backLabel === 'function' ? ctx.backLabel(fallback) : fallback);
+
+/**
+ * 顶层页面（首页「清单」、「商店」、「食谱」、「日历」、设置）最上面那一行：吸顶的栏 div.top-bar > div.toolbar，kids 是这一行的按钮
+ * （左边没有按钮时先放一个空的 span，按钮才靠右；设置没有按钮也要这一行）。页面一定把它放在 main 的第一个、大标题（header.page-head）前面，
+ * 不放进 page-head 里：iOS 26 装到主屏幕的 App 看到贴着最上面的吸顶栏才不画状态栏下面那条模糊，栏在 page-head 里滚过它就不吸了（styles.css 的 .top-bar）
+ */
+export const topBar = (...kids) => h('div.top-bar', null, h('div.toolbar', null, kids));
+
+/**
+ * 用键盘（Tab）把焦点给了被吸顶的栏挡住的东西：往回滚，露到栏下面再留 8px（app.js 在 focusin 里调）。WebKit 给焦点时只看它在不在
+ * 滚动区域里，不管上面盖着的吸顶栏，CSS 的 scroll-margin / scroll-padding 这时也不看（只有 scrollIntoView 看），所以只能自己滚。
+ * 挡着它的是这一栏（pane）里排在它前面、position: sticky 的子元素：顶层页面的 .top-bar，推入的页面的 .lp-nav、清单页的快速添加。
+ * 手指、鼠标点的不管（点得到就没被挡着；认不出 :focus-visible 的旧浏览器照样管）；焦点就在吸顶的栏里、给的是整栏的不管。
+ * @param {Element} el 刚拿到焦点的 @param {Element} pane 它所在的那一栏 @param {Element} scroller 滚的那个（手机上是整页）
+ */
+export function revealFocused(el, pane, scroller) {
+  if (!el || !pane || !scroller || el === pane) return;
+  try { if (!el.matches(':focus-visible')) return; } catch (e) { /* 认不出 :focus-visible：照样管 */ }
+  let cover = 0;
+  for (const c of pane.children) {
+    const sticky = getComputedStyle(c).position === 'sticky';
+    if (c.contains(el)) { if (sticky) return; break; }
+    if (sticky) cover = Math.max(cover, c.getBoundingClientRect().bottom);
+  }
+  const over = cover - el.getBoundingClientRect().top;
+  if (over > 0) scroller.scrollTop = Math.max(0, scroller.scrollTop - over - 8);
+}
 
 /**
  * 推入的页面（设置 → 商店 / 分类 / 多设备同步 / 备份与恢复、最近删除）：吸顶的顶栏，和 Babble 一样左边返回、中间标题（h1.nb-title，长了省略）、

@@ -6,7 +6,7 @@
 // 换语言由 app 就地重画所有页面（保留滚动；下拉框带 data-fid，重画后焦点回到它上面）。
 // 自己管更新（返回 onChange）：数据变了（别的设备同步来的、撤销）只改「最近删除」后面的数和下面那句，不整页重画——
 // 正在用键盘、读屏走到一半，或者下拉框开着时不会被打断；同步状态的标签由 app 换，同步那一组下面的一句听 ctx.on('sync')。
-import { h, linkTo } from '../ui/dom.js';
+import { h, linkTo, topBar } from '../ui/dom.js';
 import { LANGS, LANG_LABELS, t } from '../i18n.js';
 import { deletedCount } from '../core/deleted.js';
 import { storesPage, categoriesPage } from './manage.js';
@@ -44,7 +44,8 @@ export function render(main, params, ctx) {
   const page = h('div.page.set');
   const updateLine = h('p.small.set-update', { role: 'status' }, t('set.updateReady'));
   const langRow = LANG_ROW[ctx.lang()] || LANG_ROW['zh-Hans'];
-  main.append(h('header.page-head', null, h('h1.lt', null, t('nav.settings'))), page);
+  // 没有按钮也有吸顶的第一行（空的，ui/dom.js 的 topBar）：主屏幕 App 不画顶上的模糊，大标题和别的顶层页面一样高
+  main.append(topBar(), h('header.page-head', null, h('h1.lt', null, t('nav.settings'))), page);
 
   function themeSeg() {
     const cur = THEMES.includes(ctx.local.theme) ? ctx.local.theme : 'auto';

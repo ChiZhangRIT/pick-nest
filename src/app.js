@@ -96,7 +96,7 @@ import { isObj, own, safeKey, debounce } from './core/util.js';
 import { createSync, platformDevice } from './core/sync.js';
 import { blobStore } from './core/blobStore.js';
 import { t, setLang, getLang, guessLang, LANGS } from './i18n.js';
-import { h, $, icon, toast, sheet, confirmDialog, download } from './ui/dom.js';
+import { h, $, icon, toast, sheet, confirmDialog, download, topBar, revealFocused } from './ui/dom.js';
 import { recoveryPanel } from './ui/recovery.js';
 import { syncBadge } from './ui/syncBadge.js';
 import { BUILD } from './version.js';
@@ -294,6 +294,11 @@ document.addEventListener('click', e => {
   confirmLeave().then(ok => { if (ok) navigate(a.getAttribute('href')); });
 }, true);
 window.addEventListener('beforeunload', e => { if (guarded()) { e.preventDefault(); e.returnValue = ''; } });
+// 键盘（iPad、Mac 的 Tab）把焦点给了被吸顶的栏挡住的一行：滚出来（ui/dom.js 的 revealFocused；面板里的不在 .pane 里，不管）
+document.addEventListener('focusin', e => {
+  const pane = e.target && e.target.closest ? e.target.closest('#main > .pane') : null;
+  if (pane) revealFocused(e.target, pane, scroller(pane));
+});
 
 // ---------- 主题 ----------
 const prefersDark = matchMedia('(prefers-color-scheme: dark)');
@@ -496,10 +501,11 @@ function viewCtx(m) {
 }
 function runView(m) {
   m.offs = []; m.handle = null; m.guard = null; m.guardDiscard = null;
-  // 双栏右边还没选的时候：App 图标 + 一句提示（和 Babble 一样；左栏是首页就说选清单，是「商店」就说选商店，是「食谱」就说选食谱）。图标是装饰，读屏只念那句话
+  // 双栏右边还没选的时候：App 图标 + 一句提示（和 Babble 一样；左栏是首页就说选清单，是「商店」就说选商店，是「食谱」就说选食谱）。图标是装饰，读屏只念那句话。
+  // 上面也是一行空的吸顶栏（ui/dom.js 的 topBar）：每个画面最上面都要有，iOS 26 主屏幕上的 App 才不在状态栏下面画模糊（styles.css 的 .top-bar）
   if (m.name === 'empty') {
     const pick = m.params.name === 'stores' ? 'store.pick' : m.params.name === 'recipes' ? 'rcp.pick' : 'list.pick';
-    m.el.append(h('div.detail-empty', null, h('img', { src: 'icons/icon.svg', alt: '', width: 96, height: 96, onerror: e => e.target.remove() }), h('p', null, t(pick))));
+    m.el.append(topBar(), h('div.detail-empty', null, h('img', { src: 'icons/icon.svg', alt: '', width: 96, height: 96, onerror: e => e.target.remove() }), h('p', null, t(pick))));
     return;
   }
   try {
@@ -651,10 +657,10 @@ state.subscribe((st, info) => {
   });
 });
 
-// ---------- 出错时的安全模式：页面画不出来也能把数据下载下来、停止同步 ----------
+// ---------- 出错时的安全模式：页面画不出来也能把数据下载下来、停止同步（上面照样一行空的吸顶栏） ----------
 function safeMode(el, e) {
   console.error(e);
-  el.replaceChildren(h('div.page', null, h('section.card.safe-mode', null,
+  el.replaceChildren(topBar(), h('div.page', null, h('section.card.safe-mode', null,
     h('p.err', null, t('common.renderError'), ' ', String((e && e.message) || e)),
     h('p.muted', null, t('common.safeMode')),
     h('div.row', null,

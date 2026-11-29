@@ -1,7 +1,7 @@
 // ui/dom.js 的确认框和提示条（读屏、键盘）：假 DOM（tests/helpers/dom.mjs），<dialog> 的 showModal / close 在这里补上。全是编的文字
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmDialog, toast, sheet, h } from '../src/ui/dom.js';
+import { confirmDialog, toast, sheet, h, revealFocused } from '../src/ui/dom.js';
 import { setLang } from '../src/i18n.js';
 import { Element, find, installDom } from './helpers/dom.mjs';
 
@@ -127,4 +127,55 @@ test('提示条：面板开着时在最上面那个面板里（模态面板外�
     assert.equal(el.parentNode, env.doc.body);
     last.close();
   } finally { env.restore(); }
+});
+
+test('键盘（Tab）给的焦点被吸顶的栏挡住：往回滚到栏下面再留 8px（WebKit 给焦点时不看 scroll-margin / scroll-padding）；手指点的、就在吸顶栏里的、没挡住的不滚，排在后面的吸顶栏不算', () => {
+  // 假的一栏：每个元素给一个在屏幕上的上下边（像 getBoundingClientRect），sticky 的是吸顶的
+  const box = (tag, top, bottom, sticky = false) => {
+    const el = new Element(tag);
+    Object.assign(el, { kb: true, sticky, getBoundingClientRect: () => ({ top, bottom }), matches: q => q === ':focus-visible' && el.kb });
+    return el;
+  };
+  const dom = installDom({ getComputedStyle: el => ({ position: el.sticky ? 'sticky' : 'static' }) });
+  try {
+    // 顶层页面滚下去了：吸顶的栏（59 的刘海 + 44）盖到 103，下面一行在 16–72，被挡住
+    const pane = new Element('section');
+    const bar = box('div', 0, 103, true), head = box('header', -200, -150), page = box('div', -150, 2000);
+    const row = box('a', 16, 72), seen = box('a', 120, 176), btn = box('button', 60, 100);
+    page.append(row, seen); bar.append(btn); pane.append(bar, head, page);
+    const sc = { scrollTop: 360 };
+    row.kb = false;
+    revealFocused(row, pane, sc);
+    assert.equal(sc.scrollTop, 360, '手指、鼠标点的不滚：点得到就没被挡着');
+    row.kb = true;
+    revealFocused(row, pane, sc);
+    assert.equal(sc.scrollTop, 360 - (103 - 16) - 8, '露到栏下面再留 8px');
+    sc.scrollTop = 360;
+    revealFocused(seen, pane, sc);
+    assert.equal(sc.scrollTop, 360, '没挡住的不滚');
+    revealFocused(btn, pane, sc);
+    assert.equal(sc.scrollTop, 360, '就在吸顶的栏里的不滚');
+    revealFocused(pane, pane, sc);
+    assert.equal(sc.scrollTop, 360, '焦点给的是整栏（换页以后）不滚');
+    sc.scrollTop = 30;
+    revealFocused(row, pane, sc);
+    assert.equal(sc.scrollTop, 0, '滚不过顶');
+    // 认不出 :focus-visible 的旧浏览器（matches 抛错）：照样滚
+    row.matches = () => { throw new SyntaxError('bad selector'); };
+    sc.scrollTop = 360;
+    revealFocused(row, pane, sc);
+    assert.equal(sc.scrollTop, 265);
+
+    // 清单页：顶栏（0–107）+ 吸在它下面的快速添加（107–180）。大标题里的东西只会被顶栏挡（快速添加排在它后面），下面的一行两条一起算
+    const list = new Element('section');
+    const nav = box('header', 0, 107, true), lhead = box('header', 40, 100), add = box('div', 107, 180, true), body = box('div', 180, 3000);
+    const title = box('button', 50, 90), item = box('li', 120, 170);
+    lhead.append(title); body.append(item); list.append(nav, lhead, add, body);
+    const ls = { scrollTop: 500 };
+    revealFocused(title, list, ls);
+    assert.equal(ls.scrollTop, 500 - (107 - 50) - 8, '只算排在它前面的吸顶栏');
+    ls.scrollTop = 500;
+    revealFocused(item, list, ls);
+    assert.equal(ls.scrollTop, 500 - (180 - 120) - 8, '顶栏和快速添加一起挡着');
+  } finally { dom.restore(); }
 });

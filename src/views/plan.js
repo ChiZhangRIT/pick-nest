@@ -12,7 +12,7 @@
 // 自己管更新（返回 onChange）：数据变了（同步来的、撤销、面板里存的）只重画下面的日子，焦点按 data-fid 放回去。
 // ⌘N 加一道菜。不管哪种布局都是一栏（双栏只给清单、商店、食谱三边）。日子是本地日期（core/dates.js：按日历算，夏令时不差一天）。
 // 第 12 步：连着的食谱有成品图时，这一行右边一张小图（ui/photo.js；这一页的 object URL 页面清理时放掉）。
-import { h, icon } from '../ui/dom.js';
+import { h, icon, topBar } from '../ui/dom.js';
 import { t } from '../i18n.js';
 import { entriesOn, dayCounts, dishName, planView, MEALS } from '../core/plan.js';
 import { loggedFrom, totalsByDay, goalsOf } from '../core/log.js';
@@ -77,6 +77,7 @@ export function render(main, params, ctx) {
   }
   /**
    * 一周里今天的卡片滚到最上面。今天是周一：卡片本来就在上面，新打开时不滚（顶上的哪一周、平均也看得见），点「今天」滚回顶上
+   * （卡片、大标题滚到 start 时让开吸顶的第一行靠 styles.css 的 scroll-margin：.plan-day、.page-head）
    * @param {ScrollBehavior} [behavior] @param {boolean} [byButton]
    */
   function toToday(behavior = 'auto', byButton = false) {
@@ -200,10 +201,9 @@ export function render(main, params, ctx) {
   document.addEventListener('keydown', onShortcut);
 
   const head = h('header.page-head', null,
-    h('div.toolbar', null, h('span'), genBtn),
     h('div.lt-row', null, h('h1.lt', null, t('nav.plan')), seg),
     h('div.plan-nav', null, prev, title, next, todayBtn));
-  main.append(head, body);
+  main.append(topBar(h('span'), genBtn), head, body);
   draw();
   return { onChange: () => draw(), land: () => toToday(), cleanup: () => { document.removeEventListener('keydown', onShortcut); photos.revoke(); } };
 }

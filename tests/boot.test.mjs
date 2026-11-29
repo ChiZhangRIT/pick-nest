@@ -31,33 +31,6 @@ test('深浅色：本机设置 light / dark 优先，auto 或没设置跟系统�
   assert.match(app, /THEME_COLOR = \{ light: '#f6f5f0', dark: '#121412' \}/, '两边的颜色要一起改');
 });
 
-test('装到 iPhone、iPad 主屏幕上的 App（navigator.standalone 是 true，或 display-mode 是 standalone）→ <html data-standalone>，styles.css 靠它让开状态栏下面模糊的那一截；Safari 标签页、Mac 程序坞上的 App、安卓的 App 没有', () => {
-  const run = (opts) => {
-    const { standalone, displayMode } = opts;
-    const touch = 'touch' in opts ? opts.touch : 5;   // iPhone 是 5
-    const attrs = {};
-    const navigator = standalone === undefined ? {} : { standalone };
-    if (touch !== undefined) navigator.maxTouchPoints = touch;
-    vm.runInNewContext(SRC, {
-      localStorage: { getItem: () => null },
-      navigator,
-      window: { matchMedia: q => ({ matches: q === '(display-mode: standalone)' ? !!displayMode : false }), addEventListener() {} },
-      matchMedia: q => ({ matches: q === '(display-mode: standalone)' ? !!displayMode : false }),
-      document: { documentElement: { setAttribute: (k, v) => { attrs[k] = v; } }, querySelector: () => null },
-      setTimeout: () => 0, JSON,
-    });
-    return 'data-standalone' in attrs;
-  };
-  assert.equal(run({ standalone: true }), true, 'iPhone 主屏幕上（display-mode 认不出来也算）');
-  assert.equal(run({ standalone: true, displayMode: true }), true, 'iPhone 主屏幕上，两样都认得出来');
-  assert.equal(run({ standalone: false, displayMode: true }), true, 'display-mode 认得出来、standalone 没说');
-  assert.equal(run({ standalone: false }), false, 'iPhone 的 Safari 标签页');
-  assert.equal(run({ standalone: true, displayMode: true, touch: 0 }), false, 'Mac 程序坞上的 App：没有触屏，也没有状态栏挡着');
-  assert.equal(run({ standalone: true, touch: undefined }), false, '没有 maxTouchPoints 的旧浏览器不猜');
-  assert.equal(run({ displayMode: true }), false, '安卓装好的 App：没有 navigator.standalone');
-  assert.equal(run({}), false, '没有 navigator.standalone 的浏览器');
-});
-
 test('启动看门狗：10 秒还没启动（window.__picknest 没有）→ 显示「重新载入」；启动了、或启动器自己在提示就不显示', () => {
   for (const mode of ['stuck', 'booted', 'starter']) {
     const timers = [], added = [];

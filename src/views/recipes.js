@@ -14,7 +14,7 @@
 // 第 17 步：右上角「新建食谱」左边「AI 导入」（ui/aiImport.js 的面板；没食谱时也有）。识别好了打开新建食谱的编辑页（views/recipeEdit.js 的 handOff：
 // 地址带一次性的记号，编辑页自己拿、自己另存成草稿），什么也不自动保存；发之前面板先问：已经有一份没保存的新食谱（会被换掉），
 // 或者双栏右栏开着的编辑页改了没保存（会被放弃）。问过、说了换掉的，换页时不再问一遍（ctx.navigate 的 discard）。
-import { h, icon, linkTo } from '../ui/dom.js';
+import { h, icon, linkTo, topBar } from '../ui/dom.js';
 import { t, listJoin } from '../i18n.js';
 import { searchRecipes, recipeName, recipeTags, recipeTagLabels, usedTags, tagLabel, tagId } from '../core/recipes.js';
 import { live, hash64, TAG_GROUPS } from '../core/store.js';
@@ -159,13 +159,13 @@ export function render(main, params, ctx, deps = {}) {
   document.addEventListener('keydown', onShortcut);
 
   main.append(
+    topBar(
+      replaceBtn,
+      h('span.tb-group', null,
+        // 字放在 span 里：英文的字长，窄的手机上只留图标（styles.css），读屏照样念 aria-label
+        h('button.tb-btn.rcp-ai', { type: 'button', 'aria-label': t('ai.import'), dataset: { fid: 'rcp-ai' }, onclick: () => openAi() }, icon('spark'), h('span.tb-label', null, t('ai.import'))),
+        h('a.tb-btn.rcp-new', { href: '#/r/new', 'aria-label': t('rcp.new'), onclick: newRecipe, dataset: { fid: 'rcp-new' } }, icon('plus'), h('span.tb-label', null, t('rcp.new'))))),
     h('header.page-head', null,
-      h('div.toolbar', null,
-        replaceBtn,
-        h('span.tb-group', null,
-          // 字放在 span 里：英文的字长，窄的手机上只留图标（styles.css），读屏照样念 aria-label
-          h('button.tb-btn.rcp-ai', { type: 'button', 'aria-label': t('ai.import'), dataset: { fid: 'rcp-ai' }, onclick: () => openAi() }, icon('spark'), h('span.tb-label', null, t('ai.import'))),
-          h('a.tb-btn.rcp-new', { href: '#/r/new', 'aria-label': t('rcp.new'), onclick: newRecipe, dataset: { fid: 'rcp-new' } }, icon('plus'), h('span.tb-label', null, t('rcp.new'))))),
       h('h1.lt', null, t('nav.recipes')),
       h('div.add-wrap.rcp-search-wrap', null, icon('search', { cls: 'add-ic' }), input),
       filterEl, toolsEl),

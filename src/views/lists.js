@@ -9,7 +9,7 @@
 // Mac 的 Safari 说「文件 → 添加到程序坞」；可以关掉）。
 // 没有输入框，数据变了由 app 整页重画；↑↓ 带 data-fid，重画后焦点还在同一个按钮上、页面滚到按钮还在手指下面，可以连着按。
 // 「编辑」「已归档」这种只改显示的开关就地重画（不用 ctx.refresh 重建所有页面），焦点照样放回同一个按钮。
-import { h, icon, keepUnderFinger } from '../ui/dom.js';
+import { h, icon, keepUnderFinger, topBar } from '../ui/dom.js';
 import { t } from '../i18n.js';
 import { homeLists, needCounts, listName } from '../core/store.js';
 import { listTile } from '../ui/listTile.js';
@@ -68,13 +68,13 @@ export function render(main, params, ctx) {
         h('span.mv', null, mv(-1, 'up', 'list.moveUp', i === 0), mv(1, 'down', 'list.moveDown', i === lists.length - 1)));
     };
 
+    const bar = topBar(
+      // 字本身就说了状态（编辑 → 完成）：不再加 aria-pressed，不然读屏念「完成，切换按钮，已选中」
+      lists.length > 1 ? h('button.tb-btn', { type: 'button', dataset: { fid: 'lists-edit' },
+        onclick: () => { ui.editing = !ui.editing; redraw(); } }, t(ui.editing ? 'list.editDone' : 'list.edit')) : h('span'),
+      h('button.tb-btn', { type: 'button', onclick: () => listSheet(ctx, { onCreated: id => ctx.navigate('/l/' + encodeURIComponent(id)) }) },
+        icon('plus'), t('list.new')));
     const head = h('header.page-head', null,
-      h('div.toolbar', null,
-        // 字本身就说了状态（编辑 → 完成）：不再加 aria-pressed，不然读屏念「完成，切换按钮，已选中」
-        lists.length > 1 ? h('button.tb-btn', { type: 'button', dataset: { fid: 'lists-edit' },
-          onclick: () => { ui.editing = !ui.editing; redraw(); } }, t(ui.editing ? 'list.editDone' : 'list.edit')) : h('span'),
-        h('button.tb-btn', { type: 'button', onclick: () => listSheet(ctx, { onCreated: id => ctx.navigate('/l/' + encodeURIComponent(id)) }) },
-          icon('plus'), t('list.new'))),
       h('div.lt-row', null, h('h1.lt', null, t('nav.lists')), ctx.syncBadge && (!ctx.layout || ctx.layout() === 'phone') ? ctx.syncBadge() : null),
       h('a.search-entry' + (searching ? '.on' : ''), { href: '#/search', onclick: searchLink(ctx), 'aria-current': searching ? 'page' : null },
         icon('search'), h('span', null, t('search.ph'))));
@@ -86,7 +86,7 @@ export function render(main, params, ctx) {
       ui.archivedOpen ? h('ul.group.lists.archived', { 'aria-label': t('list.archivedN', { n: archived.length }) },
         archived.map(l => linkRow(l, counts.get(l.id) || 0))) : null) : null;
 
-    main.append(head, h('div.page', null,
+    main.append(bar, head, h('div.page', null,
       tabNote(),
       lists.length
         ? h('ul.group.lists', { 'aria-label': t('nav.lists') }, lists.map((l, i) => (ui.editing ? editRow(l, i) : linkRow(l, counts.get(l.id) || 0))))

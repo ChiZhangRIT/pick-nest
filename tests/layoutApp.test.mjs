@@ -184,41 +184,137 @@ test('换布局、双栏、搜索、旧的购物模式地址、屏幕常亮：�
   } finally { dom.restore(); }
 });
 
-test('主屏幕 App 里顶上让开状态栏下面模糊的那一截：只在 boot.js 写了 data-standalone 时（iPhone、iPad 主屏幕上的 App）有 --top-clear（24px，不看安全区是不是 0；iPhone 横屏不让）；顶上的东西一律用 --top-inset', async () => {
+test('每个画面最上面一行是吸顶的栏（照 house-ledger：iOS 26 主屏幕 App 看到贴着最上面的吸顶栏才不画状态栏下面的模糊）：顶层页面是 .top-bar，推入的页面是 .lp-nav，宽屏的侧栏整个吸顶，安全模式也有空的一行；键盘给的焦点被挡住时滚出来；不再空出一截来躲；顶上的东西一律用 --top-inset', async () => {
   const fs = await import('node:fs');
   const raw = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
   const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   /** 这个选择器所有规则的内容连在一起（媒体查询里缩进的也算） */
   const rule = (sel) => { const m = [...css.matchAll(new RegExp(`(?:^|\\n)\\s*${esc(sel)}\\s*\\{([^}]*)\\}`, 'g'))]; assert.ok(m.length, sel); return m.map(x => x[1]).join('\n'); };
-  // 平时（Safari 标签页、Mac 程序坞上的 App）是 0；iPhone、iPad 主屏幕上的 App 里是 24px（刚好在模糊下面：32px 用户看让得太多）
-  const root = rule(':root');
-  assert.match(root, /--safe-top: env\(safe-area-inset-top, 0px\);/);
-  assert.match(root, /--top-clear: 0px;/);
-  assert.match(root, /--top-inset: calc\(var\(--safe-top\) \+ var\(--top-clear\)\);/);
-  // 不能再乘安全区：状态栏样式是 default 时网页可能从状态栏下面开始、安全区是 0，模糊照样在（以前这样一直没让开）
-  assert.match(css, /(?:^|\n):root\[data-standalone\] \{ --top-clear: 24px; \}/, '装好的 App 里不看安全区，一律 24px');
-  assert.match(css, /@media \(orientation: landscape\) and \(max-height: 500px\) \{\s*:root\[data-standalone\] \{ --top-clear: 0px; \}\s*\}/, 'iPhone 横屏没有状态栏，不让');
-  assert.ok(css.indexOf(':root[data-standalone] { --top-clear: 24px; }') < css.indexOf('@media (orientation: landscape) and (max-height: 500px)'), '横屏的 0 一样具体，要写在后面才盖得过');
-  assert.doesNotMatch(css, /--top-clear:[^;]*safe-top/, '让开的那一截不跟着安全区');
-  assert.equal((css.match(/--top-clear:/g) || []).length, 3, '别处不改 --top-clear');
-  // env(safe-area-inset-top) 只在 --safe-top 的定义里出现：别的地方都经过 --top-inset，新加的顶栏不会忘了让开
+  // --top-inset 就是安全区：主屏幕 App 里不再把第一行往下推一截（用户嫌难看），也不靠 boot.js 认装没装好
+  assert.match(rule(':root'), /--top-inset: env\(safe-area-inset-top, 0px\);/);
+  assert.doesNotMatch(raw, /--top-clear|--safe-top|data-standalone/, '让开模糊的那一截整个去掉了');
+  assert.doesNotMatch(fs.readFileSync(new URL('../src/boot.js', import.meta.url), 'utf8'), /standalone/);
+  // env(safe-area-inset-top) 只在 --top-inset 的定义里出现：别的地方都经过 --top-inset，新加的顶栏不会忘了让开
   assert.equal((css.match(/safe-area-inset-top/g) || []).length, 1);
+  // 顶层页面的第一行：吸顶、从 top: 0 贴着最上面、自己铺满状态栏那一截、底色不透明、盖在滚上去的内容上面；不能指望安全区不是 0，按钮那一行自己有 44px
+  const bar = rule('.top-bar');
+  for (const want of ['position: sticky', 'top: 0', 'z-index: 16', 'padding-top: var(--top-inset)', 'background: var(--bg)']) assert.ok(bar.includes(want), `.top-bar：${want}`);
+  assert.doesNotMatch(bar, /max-width|margin|transparent|gradient|opacity/, '铺满这一栏的宽、底色整块不透明');
+  assert.ok(rule('.toolbar').includes('min-height: 44px'));
+  assert.ok(rule('.toolbar').includes('max-width: 720px; margin: 0 auto; padding: 0 14px'), '按钮的字和大标题一样限宽居中、左右 20px（按钮自己有 6px）');
+  // 宽屏的侧栏整个吸在顶上（整页本来不滚，位置不变）：最上面一整条从左到右都是吸顶的；双栏右栏空着时上面也是一行空的栏，图标在剩下的地方居中、不多出能滚的一截
+  assert.ok(rule('#side').includes('position: sticky; top: 0'), '#side 吸顶');
+  assert.ok(rule('.detail-empty').includes('min-height: calc(100% - 44px - var(--top-inset))'));
+  // 安全模式（页面画不出来）也先放一行空的吸顶栏，卡片不再自己让开状态栏
+  const app = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
+  assert.match(app, /el\.replaceChildren\(topBar\(\), h\('div\.page'/, 'safeMode 上面一行空的吸顶栏');
+  assert.match(app, /m\.el\.append\(topBar\(\), h\('div\.detail-empty'/);
+  assert.ok(rule('.safe-mode').includes('margin-top: 8px'));
+  // 键盘给的焦点被吸顶的栏挡住时滚出来（WebKit 给焦点时不看 scroll-margin / scroll-padding，ui/dom.js 的 revealFocused；tests/dom.test.mjs 查怎么滚）
+  assert.match(app, /document\.addEventListener\('focusin', e => \{[^}]*revealFocused\(e\.target, pane, scroller\(pane\)\)/);
+  // 大标题不再自己留顶上的空：按钮那一行在吸顶的栏里；page-head 里不放按钮（:has(> .toolbar) 那条去掉了）
+  assert.ok(rule('.page-head').includes('padding: 0 20px 10px'));
+  assert.doesNotMatch(css, /page-head:has/);
   for (const [sel, want] of [
-    ['.page-head', 'padding: calc(44px + var(--top-inset)) 20px 10px'],
-    ['.page-head:has(> .toolbar)', 'padding-top: var(--top-inset)'],                    // 顶层页面的「编辑」「＋ 新增清单」
+    ['.page-head', 'scroll-margin-top: calc(44px + var(--top-inset))'],                   // 日历点「今天」滚回顶上：让开吸顶的栏
     ['.navbar', 'padding: var(--top-inset) '],                                            // 推入的页面的顶栏
     ['.navbar', 'min-height: calc(48px + var(--top-inset))'],
-    ['.lp-nav', 'height: calc(48px + var(--top-inset)); background: var(--bg)'],          // 吸顶、底色不透明，盖住让开的那一截
-    ['.lp-nav', 'top: 0'],
+    ['.lp-nav', 'height: calc(48px + var(--top-inset)); background: var(--bg)'],          // 吸顶、底色不透明
+    ['.lp-nav', 'position: sticky; top: 0'],
     ['.add-bar', 'top: calc(48px + var(--top-inset))'],
     ['#side', 'padding: calc(18px + var(--top-inset))'],
     ['.item-row', 'scroll-margin-top: calc(128px + var(--top-inset))'],
-    ['.plan-day', 'scroll-margin: calc(8px + var(--top-inset))'],
+    ['.plan-day', 'scroll-margin: calc(52px + var(--top-inset))'],                        // 滚到今天：让开吸顶的栏（44）再留 8
     ['dialog.sheet, dialog.sheet.wide, dialog.sheet.confirm', 'max-height: min(92dvh, calc(100dvh - var(--top-inset)))'],
     ['.recovery-screen', 'padding: max(20px, var(--top-inset))'],
   ]) assert.ok(rule(sel).includes(want), `${sel}：${want}`);
-  // 提示条放到顶上时量的也是 --top-inset
+  // 提示条放到顶上时量的也是 --top-inset，并且放在顶层页面吸顶的栏下面
   const dom = fs.readFileSync(new URL('../src/ui/dom.js', import.meta.url), 'utf8');
   assert.ok(dom.includes("height: 'var(--top-inset, env(safe-area-inset-top, 0px))'"));
+  assert.match(dom, /const TOAST_AVOID = '[^']*\.top-bar[^']*'/);
+});
+
+test('三种布局里每个画面的第一个子元素都是吸顶的栏：顶层页面是 div.top-bar > div.toolbar（按钮在里面，大标题在它后面），推入的页面是 header.navbar.lp-nav（一道食谱、编辑、设置里的每一页都查），双栏右栏还没选时是空的一行', async () => {
+  const storage = fakeStorage();
+  const loc = { hash: '#/', protocol: 'http:' };
+  const media = {};
+  const mq = q => (media[q] ||= { matches: false, listeners: [], addEventListener(type, fn) { this.listeners.push(fn); } });
+  const dom = installDom({ localStorage: storage, location: loc, history: { state: {}, replaceState(s, title, hash) { loc.hash = hash; }, back() {} },
+    navigator: { languages: ['zh-CN'], locks: { request: async (name, fn) => fn() } },
+    matchMedia: mq, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, getComputedStyle: () => ({ bottom: '24px' }), requestAnimationFrame: () => 0,
+    MutationObserver: class { observe() {} disconnect() {} }, CSS: { escape: String } });
+  Element.prototype.scrollIntoView = function () {};       // 日历的 land() 滚到今天
+  try {
+    const shell = new Element('div'); shell.className = 'app';
+    for (const id of ['side', 'main']) { const el = new Element('div'); el.id = id; shell.append(el); }
+    const tabs = new Element('nav'); tabs.id = 'tabs';
+    dom.doc.body.append(shell, tabs);
+    await import('../src/app.js?test=topbar');
+    const main = dom.doc.querySelector('#main');
+    const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => queueMicrotask(r)); };
+    const go = async hash => { loc.hash = hash; await window.fire('hashchange'); await settle(); };
+    const resize = (w) => {
+      mq('(min-width: 720px)').matches = w >= 720;
+      mq('(min-width: 1000px)').matches = w >= 1000;
+      for (const m of Object.values(media)) for (const fn of m.listeners) fn();
+    };
+    const cls = (el) => (el && (el.className || el.attrs.class) || '').split(' ');
+    const view = (pane) => cls(pane).find(c => c.startsWith('view-')).slice(5);
+    // 顶层页面这一行里的按钮（左边占位的空 span 不算），设置是空的一行
+    const BUTTONS = { lists: ['新建清单'], stores: ['管理商店'], recipes: ['AI 导入', '新建食谱'], plan: ['生成购物清单'], settings: [] };
+    const seen = new Set();
+    const check = (pane, hash, where) => {
+      const v = view(pane), first = pane.children[0];
+      if (v === 'empty') {                                   // 双栏右栏还没选：空的一行，下面是图标和一句话
+        assert.ok(cls(first).includes('top-bar'), `${where}：右栏空着时第一个也是 .top-bar`);
+        assert.equal(first.children[0].children.length, 0, `${where}：空的一行`);
+        assert.equal(cls(pane.children[1])[0], 'detail-empty', where);
+        seen.add(`${where.split(' ')[0]} empty`);
+        return;
+      }
+      if (v in BUTTONS && !(v === 'settings' && hash !== '#/settings')) {   // 设置的子页面也是 view-settings，是推入的
+        assert.ok(cls(first).includes('top-bar'), `${where} ${v}：第一个是 .top-bar`);
+        assert.deepEqual(first.children.map(c => cls(c)[0]), ['toolbar'], `${where} ${v}`);
+        const btns = first.querySelectorAll('.tb-btn').filter(b => !b.hidden).map(b => b.textContent.trim());
+        assert.ok(BUTTONS[v].every(x => btns.some(b => b.includes(x))), `${where} ${v}：${btns}`);
+        if (!BUTTONS[v].length) assert.equal(first.children[0].children.length, 0, '设置：空的一行，大标题和别的页面一样高');
+        const head = pane.children[1];
+        assert.deepEqual([head.tag, cls(head)[0]], ['header', 'page-head'], `${where} ${v}：大标题紧接着`);
+        assert.ok(head.querySelector('h1'), `${where} ${v}`);
+        assert.equal(head.querySelector('.toolbar'), null, `${where} ${v}：按钮不在 page-head 里（不然滚过大标题就不吸了）`);
+        assert.equal(pane.querySelectorAll('.top-bar').length, 1, `${where} ${v}`);
+        seen.add(`${where.split(' ')[0]} ${v}`);
+      } else {
+        assert.deepEqual([first.tag, cls(first).includes('navbar'), cls(first).includes('lp-nav')], ['header', true, true], `${where} ${v}：推入的页面的顶栏在最上面`);
+        seen.add(`${where.split(' ')[0]} pushed ${v}`);
+      }
+    };
+    const rcp = window.__picknest.ctx.put('recipes', { name: '番茄炒蛋', servings: 2, ings: [{ name: '番茄', qty: 2, unit: '个' }] });
+    const PAGES = ['#/', '#/stores', '#/recipes', '#/calendar', '#/settings', '#/l/l_groceries', '#/s/s_costco', '#/s/none', '#/search',
+      '#/settings/stores', '#/settings/categories', '#/settings/sync', '#/settings/data', '#/settings/goals', '#/settings/ai', '#/deleted',
+      '#/r/' + rcp.id, '#/r/' + rcp.id + '/edit', '#/r/new'];
+    for (const w of [390, 800, 1180]) {
+      resize(w);
+      for (const hash of PAGES) {
+        await go(hash);
+        assert.ok(main.children.length >= 1, hash);
+        for (const pane of main.children) check(pane, hash, `${w} ${hash}`);
+      }
+    }
+    for (const w of [390, 800, 1180]) {
+      for (const v of Object.keys(BUTTONS)) assert.ok(seen.has(`${w} ${v}`), `${w} ${v} 查过`);
+      for (const v of ['list', 'store', 'search', 'settings', 'deleted', 'recipe', 'recipeEdit']) assert.ok(seen.has(`${w} pushed ${v}`), `${w} 推入的 ${v} 查过`);
+    }
+    assert.ok(seen.has('1180 empty'), '双栏右栏空着的查过');
+    // 双栏：首页、「商店」、「食谱」在左栏，吸顶的栏在左栏这一栏（自己滚动的 .pane）里
+    await go('#/l/l_groceries');
+    assert.deepEqual(main.children.map(view), ['lists', 'list']);
+    assert.ok(cls(main.children[0].children[0]).includes('top-bar'));
+    // 换语言就地重画：栏还是第一个
+    window.__picknest.ctx.setLang('en');
+    await go('#/recipes');
+    assert.ok(cls(main.children[0].children[0]).includes('top-bar'));
+    window.__picknest.ctx.setLang('zh-Hans');
+  } finally { delete Element.prototype.scrollIntoView; dom.restore(); }
 });

@@ -9,13 +9,6 @@
     // 状态栏 / 工具栏的颜色也一起定（和 app.js 的 THEME_COLOR 一样）：App 起不来、停在出错提示时，深色页面上面也不会是一条浅色
     var meta = document.querySelector && document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', dark ? '#121412' : '#f6f5f0');
-    // 装到 iPhone、iPad 主屏幕上的 App：styles.css 靠它让开状态栏下面模糊的那一截（iOS 26）。装好没有两样都看
-    // （navigator.standalone；有的 iOS 版本主屏幕上的 App 里 display-mode 认不出来）。只有 iPhone、iPad 才写：
-    // navigator.standalone 只有 Apple 的浏览器有（true / false，安卓的 App 没有），Mac 程序坞上的 App 没有触屏、也没有状态栏挡着
-    var nav = (typeof navigator !== 'undefined' && navigator) || {};
-    var installed = nav.standalone === true;
-    try { installed = installed || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches); } catch (e) { /* 不支持就只看 standalone */ }
-    if (installed && 'standalone' in nav && nav.maxTouchPoints > 0) document.documentElement.setAttribute('data-standalone', '');
   } catch (e) { /* 出错就按系统外观，app.js 会再定 */ }
 })();
 

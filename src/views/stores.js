@@ -6,7 +6,7 @@
 // 下面说一句另外几家没列（选一张清单是要看它要去哪几家，一排 0 会把有东西的埋在中间）。
 // 换了以后整个 App 重画（ctx.refresh）：双栏时右栏那家店也要跟着换。
 // 宽屏双栏时在左栏（params.pane === 'list'）：右栏正在看的那家店（params.selected，「未指定」是 'none'）高亮。
-import { h } from '../ui/dom.js';
+import { h, topBar } from '../ui/dom.js';
 import { t } from '../i18n.js';
 import { storeRows, emptyStoresIn } from '../core/stores.js';
 import { NO_STORE } from '../core/group.js';
@@ -29,8 +29,8 @@ export function render(main, params, ctx) {
     count(n)));
 
   main.append(
+    topBar(h('span'), h('a.tb-btn', { href: '#/settings/stores' }, t('store.manage'))),
     h('header.page-head', null,
-      h('div.toolbar', null, h('span'), h('a.tb-btn', { href: '#/settings/stores' }, t('store.manage'))),
       h('h1.lt', null, t('nav.stores')),
       h('div.sf-row', null, filterButton(ctx, { fid: 'sf-stores', onPicked: () => ctx.refresh() }))),
     h('div.page', null, rows.length
