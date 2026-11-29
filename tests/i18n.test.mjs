@@ -15,6 +15,14 @@ test('每个文案文件：三种语言的键完全一样', () => {
   }
 });
 
+test('繁體（台灣）用台灣用語：作法、儲存（不是「做法」「保存」：编辑页的栏目就叫「作法」，提示里叫别的名字对不上）', () => {
+  for (const key of Object.keys(STRINGS['zh-Hant-TW'])) {
+    const v = STRINGS['zh-Hant-TW'][key];
+    const out = typeof v === 'function' ? v({ ...SAMPLE }, { lang: 'zh-Hant-TW', num: String }) : String(v);
+    assert.ok(!/做法|保存/.test(out), `${key} → ${out}`);
+  }
+});
+
 test('同一个键不能出现在两个文案文件里（合并时会互相覆盖）', () => {
   const seen = new Map();
   for (const [name, table] of Object.entries(TABLES)) {
@@ -43,7 +51,7 @@ test('动态字段 {x} 三种语言一致；函数文案能用示例变量算出
 });
 
 test('每个文案文件只用自己的前缀；预置清单、预置分类都有文案', () => {
-  const prefix = { core: /^(common|nav)\./, plan: /^plan\./, lists: /^list\./, items: /^item\./, stores: /^store\./, catalog: /^cat\./, settings: /^set\./, recovery: /^recovery\./, sync: /^sync(Err)?\./, data: /^(data|backup|deleted)\./, awake: /^awake\./, search: /^search\./, recipes: /^rcp\./, log: /^log\./, estimate: /^est\./ };
+  const prefix = { core: /^(common|nav)\./, plan: /^plan\./, lists: /^list\./, items: /^item\./, stores: /^store\./, catalog: /^cat\./, settings: /^set\./, recovery: /^recovery\./, sync: /^sync(Err)?\./, data: /^(data|backup|deleted)\./, awake: /^awake\./, search: /^search\./, recipes: /^rcp\./, log: /^log\./, estimate: /^est\./, ai: /^ai\./ };
   assert.deepEqual(Object.keys(TABLES).sort(), Object.keys(prefix).sort());
   for (const [name, table] of Object.entries(TABLES)) for (const key of Object.keys(table['zh-Hans'])) assert.match(key, prefix[name], `${name}: ${key}`);
   for (const sys of SYS_LISTS) assert.ok(has('list.sys.' + sys), sys);

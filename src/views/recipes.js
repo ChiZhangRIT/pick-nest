@@ -11,6 +11,9 @@
 // 第 12 步：有成品图的卡片左边一张圆角小图（ui/photo.js：这一页的 object URL 页面清理时放掉；本机没有、在下载的是淡淡的占位）。
 // 标签：预设存的是键，卡片、筛选上一律用 tagLabel 按界面语言写出来；筛选记的是 tagId（同一个标签不管哪种语言的写法都是一个）。
 // 筛选下面一行：「清除筛选」（在筛的时候）和「管理标签」（ui/tagSheet.js：改名、删除、预设不在选项里显示；有食谱就有，没标签也能藏预设）。
+// 第 17 步：右上角「新建食谱」左边「AI 导入」（ui/aiImport.js 的面板；没食谱时也有）。识别好了打开新建食谱的编辑页（views/recipeEdit.js 的 handOff：
+// 地址带一次性的记号，编辑页自己拿、自己另存成草稿），什么也不自动保存；发之前面板先问：已经有一份没保存的新食谱（会被换掉），
+// 或者双栏右栏开着的编辑页改了没保存（会被放弃）。问过、说了换掉的，换页时不再问一遍（ctx.navigate 的 discard）。
 import { h, icon, linkTo } from '../ui/dom.js';
 import { t, listJoin } from '../i18n.js';
 import { searchRecipes, recipeName, recipeTags, recipeTagLabels, usedTags, tagLabel, tagId } from '../core/recipes.js';
@@ -22,6 +25,8 @@ import { addToListSheet } from '../ui/addToList.js';
 import { replaceSheet } from '../ui/replaceIngredient.js';
 import { photoPool } from '../ui/photo.js';
 import { tagSheet } from '../ui/tagSheet.js';
+import { aiImportSheet } from '../ui/aiImport.js';
+import { handOff, hasNewDraft } from './recipeEdit.js';
 
 /** q：搜索词；tags：按标签筛选选了的（组 → tagId 的集合） */
 const ui = { q: '', tags: { cuisine: new Set(), style: new Set() } };
@@ -29,7 +34,8 @@ const ui = { q: '', tags: { cuisine: new Set(), style: new Set() } };
 /** 卡片下面那一行：「2 人份 · 8 样食材」（没写人数就只写几样） */
 export const recipeMeta = (r) => [r.servings ? t('rcp.servingsN', { n: formatQty(r.servings) }) : null, t('rcp.ingN', { n: r.ings.filter(g => g.name.trim()).length })].filter(Boolean).join(' · ');
 
-export function render(main, params, ctx) {
+/** @param {{ storage?: any, ai?: any }} [deps]  测试用：假的 localStorage（有没有没保存的新食谱）、AI 导入面板的假 fetch / 压缩 */
+export function render(main, params, ctx, deps = {}) {
   const sel_ = (r) => !!params.selected && params.selected === r.id;
   const newRecipe = linkTo(ctx, '/r/new');
   const input = h('input.add-input.search-input.rcp-search', { type: 'search', value: ui.q, 'aria-label': t('rcp.searchLabel'), placeholder: t('rcp.searchPh'),
@@ -128,6 +134,21 @@ export function render(main, params, ctx) {
     if (el) el.focus({ preventScroll: true });
   }
 
+  function openAi() {
+    const editingNew = () => !!ctx.route && ctx.route.name === 'recipeEdit' && ctx.route.sub === 'new';
+    aiImportSheet(ctx, {
+      // 发之前先问（面板里）：双栏右栏开着的编辑页改了没保存（ctx.guarded：换页时会问的那种）——是新建食谱的就是要换掉的那份草稿，
+      // 是改一道食谱的就是要放弃的修改；不然看本机另存的新食谱草稿
+      pending: () => {
+        if (ctx.guarded && ctx.guarded()) return editingNew() ? 'draft' : 'edits';
+        return !editingNew() && hasNewDraft(deps.storage) ? 'draft' : null;
+      },
+      // 问过、说了换掉的：换页时不再问「放弃没保存的修改？」（再问一次点了「继续编辑」，花了钱的结果就没了）
+      onDraft: (w, ai, agreed) => ctx.navigate('/r/new?ai=' + handOff(w, ai), agreed ? { discard: true } : {}),
+      deps: deps.ai || {},
+    });
+  }
+
   // ⌘N（别的系统 Ctrl+N）= 新建食谱；面板开着、正在别的输入框里打字时不管（和清单页的 ⌘N 一样）
   function onShortcut(e) {
     if (!isNewKey(e) || document.querySelector('dialog[open]')) return;
@@ -141,7 +162,10 @@ export function render(main, params, ctx) {
     h('header.page-head', null,
       h('div.toolbar', null,
         replaceBtn,
-        h('a.tb-btn', { href: '#/r/new', onclick: newRecipe, dataset: { fid: 'rcp-new' } }, icon('plus'), t('rcp.new'))),
+        h('span.tb-group', null,
+          // 字放在 span 里：英文的字长，窄的手机上只留图标（styles.css），读屏照样念 aria-label
+          h('button.tb-btn.rcp-ai', { type: 'button', 'aria-label': t('ai.import'), dataset: { fid: 'rcp-ai' }, onclick: () => openAi() }, icon('spark'), h('span.tb-label', null, t('ai.import'))),
+          h('a.tb-btn.rcp-new', { href: '#/r/new', 'aria-label': t('rcp.new'), onclick: newRecipe, dataset: { fid: 'rcp-new' } }, icon('plus'), h('span.tb-label', null, t('rcp.new'))))),
       h('h1.lt', null, t('nav.recipes')),
       h('div.add-wrap.rcp-search-wrap', null, icon('search', { cls: 'add-ic' }), input),
       filterEl, toolsEl),

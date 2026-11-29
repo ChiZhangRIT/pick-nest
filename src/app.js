@@ -10,9 +10,9 @@
 //           以前的 #/l/<listId>?shop=1、#/s/<storeId>?shop=1（第 6 步的大字页面，已经去掉）→ 照样是 list / store（不看 query）；
 //           #/search、#/search?q=<词> → search（query.q）；
 //           #/recipes → recipes（「食谱」）；#/r/<recipeId> → recipe（一道食谱，id；不在了由页面自己回「食谱」）；
-//           #/r/new → recipeEdit（新建，sub 'new'）；#/r/<recipeId>/edit → recipeEdit（改，id）；
+//           #/r/new → recipeEdit（新建，sub 'new'；AI 导入打开的是 #/r/new?ai=<记号>，编辑页拿了结果就换回 #/r/new）；#/r/<recipeId>/edit → recipeEdit（改，id）；
 //           #/calendar（以前的 #/plan 照样认）→ plan（「日历」，第 13 步以前叫「计划」：一周 / 一个月，计划的菜和吃了什么，看到哪一周页面自己记着，不放地址里）；
-//           #/settings → settings（sub null）；#/settings/stores、/categories、/sync、/data、/goals → settings（sub 'stores' | 'categories' | 'sync' | 'data' | 'goals'）；
+//           #/settings → settings（sub null）；#/settings/stores、/categories、/sync、/data、/goals、/ai → settings（sub 'stores' | 'categories' | 'sync' | 'data' | 'goals' | 'ai'）；
 //           #/deleted → deleted（最近删除，从设置首页「数据」那一组进去）；不认识的地址 → lists
 //           pane: 'main'（一栏）| 'list'（双栏左）| 'detail'（双栏右）；selected: 双栏时右栏正在看的清单 / 商店的 id（左栏高亮那一行）
 //   数据变了：页面返回了 onChange 就只调 onChange(info)，页面自己更新（清单页、一家店、搜索、设置 → 多设备同步这样做：输入框不能被打断，勾选的节奏要跨重画记着；
@@ -32,7 +32,8 @@
 // ===== ctx =====
 // 数据（src/core/state.js 的包装；改数据一律走这些，app 会保存、重画）
 //   ctx.state                  当前数据（只读）：{ app, v, data: { lists, items, stores, categories, memory, recipes, plan, foods, log }, settings, settingsAt }
-//   ctx.local                  本机设置 picknest.local（只读）：{ lang, theme, device, sync, lastBackupAt, view, storeView, storeFilter, planView, keepAwake }
+//   ctx.local                  本机设置 picknest.local（只读）：{ lang, theme, device, sync, lastBackupAt, view, storeView, storeFilter, planView, keepAwake, ai }
+//                              （ai：AI 导入的 OpenAI key 和型号，core/aiImport.js 的 aiSettings 读、aiPatch 改；和同步令牌一样只在这台设备上）
 //   ctx.mutate(fn, { undoLabel })  fn(state) 直接改（同步函数），返回 fn 的返回值；修改时间自动补；给 undoLabel 会弹 10 秒「撤销」提示
 //   ctx.put(collection, rec, { undoLabel })   新建（没有 id 就生成）或整条替换：整理字段、盖修改时间，返回存好的记录。
 //                              内容和原来一样就什么也不做（不盖新时间、不进撤销）；id 不符合 safeKey 直接抛错
@@ -46,8 +47,9 @@
 //   ctx.editVersion            本机修改计数
 //   ctx.saveOk()               最近一次数据写入是否成功
 // 导航
-//   ctx.navigate(path, { replace })  path 如 '/settings'（前面的 # 可有可无）；同一地址 = 重画。马上画出新页面（不等 hashchange）：
+//   ctx.navigate(path, { replace, discard })  path 如 '/settings'（前面的 # 可有可无）；同一地址 = 重画。马上画出新页面（不等 hashchange）：
 //                              在点按里调用时，新页面 focus() 输入框 iPhone 才会弹出键盘（ui/dom.js 的 linkTo）
+//                              discard：有没保存的修改时不再问、直接放弃（只给已经问过的用：AI 导入发之前问了「换掉 / 放弃」）
 //   ctx.replaceHash(path)      页面自己换了状态（搜索框里打的字）：只换地址栏，不重画、不加历史记录；挂着的页面记下新地址（下次画不当成换页）
 //   ctx.back(fallback = '/')   App 内有上一页就后退，否则换成 fallback
 //   ctx.backLabel(fallbackLabel)  返回按钮上写什么：后退回去的那一页的名字（从「商店」点「管理商店」进来的写「商店」）；没有上一页 → fallbackLabel
@@ -56,6 +58,7 @@
 //   ctx.layout()               'phone'（<720）| 'side'（720–999，有侧栏）| 'two'（≥1000，侧栏 + 双栏）
 //   ctx.guard(isDirty, onDiscard)  离开前检查（照 babble；编辑食谱用）：isDirty() 为 true 时，换页（链接、底栏、侧栏、ctx.navigate、ctx.back、浏览器后退）、
 //                              关掉标签页之前先问「放弃没保存的修改？」[继续编辑] [放弃]，放弃了先调 onDiscard()；ctx.guard(null) 取消；页面清理时自动取消
+//   ctx.guarded()              现在换页会不会先问（有页面改了没保存）：AI 导入要在花钱之前问，不能等换页时再问
 // 同步（core/sync.js；令牌只在 picknest.local 的 sync 里）
 //   ctx.sync.now(opts)         立即同步一轮 → Promise<{ ok, skipped?, error?, offline? }>（本机数据有问题时不同步 → { ok: false, skipped: true }）
 //   ctx.sync.connect({ repo, token, tokenExp })  保存同步设置（只存本机）并马上同步一次 → 同上（tokenExp：用户填的令牌到期时刻，可选）
@@ -111,7 +114,7 @@ import * as plan from './views/plan.js';
 import { liveRecipe, recipeName } from './core/recipes.js';
 
 const VIEWS = { lists, list, stores, store, search, recipes, recipe, recipeEdit, plan, settings, deleted };
-const SETTINGS_SUBS = ['stores', 'categories', 'sync', 'data', 'goals'];
+const SETTINGS_SUBS = ['stores', 'categories', 'sync', 'data', 'goals', 'ai'];
 const THEME_COLOR = { light: '#f6f5f0', dark: '#121412' };          // 和 styles.css 的 --bg 一样：状态栏和页面连成一片
 const ID_PREFIX = { lists: 'l_', items: 'i_', stores: 's_', categories: 'c_', memory: 'm_', recipes: 'r_', plan: 'p_', foods: 'f_', log: 'e_' };
 
@@ -187,23 +190,26 @@ let currentHash = null;
 // 没有要问的时候一切照旧、同步地换页（iPhone 要在点按里画出新页面才弹键盘）；有的时候先问「放弃没保存的修改？」，放弃了再走
 const safeCall = fn => { try { return !!fn(); } catch (e) { return false; } };
 const guarded = () => Object.values(mounted).some(m => m.guard && safeCall(m.guard));
+/** 放弃了：告诉有修改的页面（编辑食谱要删掉另存的草稿，不然下次打开又回来了） */
+function discardAll() {
+  for (const m of Object.values(mounted)) {
+    const dirty = m.guard && safeCall(m.guard), onDiscard = m.guardDiscard;
+    m.guard = null; m.guardDiscard = null;
+    if (dirty && onDiscard) { try { onDiscard(); } catch (e) { console.error(e); } }
+  }
+}
 function confirmLeave() {
   return confirmDialog({ message: t('item.discardQ'), cancelLabel: t('common.keepEditing'), confirmLabel: t('item.discard'), danger: true })
-    .then(ok => {
-      if (!ok) return false;
-      // 放弃了：告诉有修改的页面（编辑食谱要删掉另存的草稿，不然下次打开又回来了）
-      for (const m of Object.values(mounted)) {
-        const dirty = m.guard && safeCall(m.guard), onDiscard = m.guardDiscard;
-        m.guard = null; m.guardDiscard = null;
-        if (dirty && onDiscard) { try { onDiscard(); } catch (e) { console.error(e); } }
-      }
-      return true;
-    });
+    .then(ok => { if (ok) discardAll(); return ok; });
 }
 
-function navigate(path, { replace = false } = {}) {
+/** discard：已经问过、用户说了放弃（AI 导入发之前问的）：不再问一遍，直接放弃没保存的修改再换页 */
+function navigate(path, { replace = false, discard = false } = {}) {
   if (state.storageIssue()) return false;
-  if (guarded()) { confirmLeave().then(ok => { if (ok) navigate(path, { replace }); }); return false; }
+  if (guarded()) {
+    if (!discard) { confirmLeave().then(ok => { if (ok) navigate(path, { replace }); }); return false; }
+    discardAll();
+  }
   const target = norm(path);
   if ((location.hash || '#/') === target && !replace) { refresh(); return true; }
   if (replace) {
@@ -237,7 +243,7 @@ function back(fallback = '/') {
 }
 // 返回按钮写真的会回到的那一页：有上一页时 back() 是后退，从「商店」点「管理商店」、从首页的同步标签进来的，回到的不是「设置」。
 // 子页面的名字和设置首页那一行一样（「多设备同步」「备份与恢复」）
-const SUB_TITLE = { stores: 'set.stores', categories: 'set.categories', sync: 'set.sync', data: 'set.data', goals: 'log.goals' };
+const SUB_TITLE = { stores: 'set.stores', categories: 'set.categories', sync: 'set.sync', data: 'set.data', goals: 'log.goals', ai: 'ai.title' };
 function pageTitle(r) {
   if (r.name === 'lists') return t('nav.lists');
   if (r.name === 'stores') return t('nav.stores');
@@ -415,7 +421,7 @@ const ctx = {
   mergeIn: (other) => state.mergeIn(other),
   setLocal: (patch) => state.setLocal(patch),
 
-  navigate, back, backLabel, replaceHash, refresh: () => refresh(), layout,
+  navigate, back, backLabel, replaceHash, refresh: () => refresh(), layout, guarded: () => guarded(),
   t, lang: getLang,
   setLang(l) {
     const next = LANGS.includes(l) ? l : 'zh-Hans';

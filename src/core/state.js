@@ -33,7 +33,8 @@ export const KEY = 'picknest.state', LKEY = 'picknest.local';
 // storeFilter：按商店看时只看哪张清单的 id，null 是所有清单（「商店」页、每家店共用；core/stores.js 的 storeFilter 读）
 // planView：「计划」页看一周还是一个月（'week' | 'month'，core/plan.js 的 planView 读）
 // keepAwake：清单页、商店页上让屏幕常亮（⋯ 里的开关；core/wake.js 的 keepAwakeOn 读，只有 true 算开）
-export const LOCAL_DEFAULTS = Object.freeze({ lang: null, theme: 'auto', device: null, sync: null, lastBackupAt: null, view: {}, storeView: {}, tabNoteOff: false, storeFilter: null, planView: 'week', keepAwake: false });
+// ai：AI 导入（第 17 步）的 { key, preset, model }（core/aiImport.js 的 aiSettings 读、aiPatch 改）：OpenAI 的 key 和同步令牌一样只在这台设备上
+export const LOCAL_DEFAULTS = Object.freeze({ lang: null, theme: 'auto', device: null, sync: null, lastBackupAt: null, view: {}, storeView: {}, tabNoteOff: false, storeFilter: null, planView: 'week', keepAwake: false, ai: null });
 const UNDO_MAX = 20;
 
 /** @type {StorageLike | null} */

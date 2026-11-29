@@ -100,6 +100,18 @@ test('食谱的路由、三种布局、离开前先问、最近删除', async ()
       '放弃了：后退到的那一格换回它本来的地址，不再推一格（不然历史是「食谱、编辑、食谱」，点「‹ 食谱」又回到编辑页）');
     assert.equal(storage.getItem('picknest.draft.recipe.' + r.id), null, '放弃了：另存的草稿删掉');
     assert.equal(ctx.state.data.recipes[r.id].name, '红烧肉', '没保存');
+    // 已经问过了的（AI 导入发之前问了「换掉 / 放弃」）：ctx.guarded() 先知道会不会问；navigate 给 discard 不再问一遍，直接放弃、换页
+    await go('#/r/' + r.id + '/edit');
+    assert.equal(ctx.guarded(), false, '还没改');
+    const nm0 = main.querySelector('[data-fid="re-name"]');
+    nm0.value = '红烧肉（又改了）'; await nm0.fire('input');
+    assert.equal(ctx.guarded(), true, '改了没保存：换页会先问');
+    storage.setItem('picknest.draft.recipe.' + r.id, JSON.stringify({ w: { name: '红烧肉（又改了）', ings: [] } }));
+    assert.equal(ctx.navigate('/recipes', { discard: true }), true, '不问，马上换页');
+    assert.equal(dialog(), undefined);
+    assert.equal(body.dataset.route, 'recipes');
+    assert.equal(storage.getItem('picknest.draft.recipe.' + r.id), null, '放弃了：另存的草稿删掉');
+    assert.equal(ctx.guarded(), false);
     assert.equal(ctx.navigate('/recipes'), true, '没有要问的：照常马上换页');
 
     // 双栏：左栏「食谱」，右栏那道食谱（返回藏起来）/ 编辑（「取消」照样有）；还没选时右栏是提示

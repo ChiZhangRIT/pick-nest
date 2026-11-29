@@ -581,6 +581,20 @@ export function duplicateOf(recipe, name, skipKey = null) {
   if (!k) return null;
   return ((recipe && recipe.ings) || []).find(g => g.key !== skipKey && normName(g.name) === k) || null;
 }
+/**
+ * 一整张食材里和上面某一行重复的（normName 一样）→ Map(这一行的 key → 上面第一次出现的那一行的 key)。
+ * AI 导入的一整张一次进编辑页时用（第 17 步）：照样提醒「这道菜里已经有…」，只提醒后出现的那几行（和粘贴食材的「上面已经有」一样）
+ * @param {{ key: string, name: string }[]} ings @returns {Map<string, string>}
+ */
+export function repeatedRows(ings) {
+  const first = new Map(), out = new Map();
+  for (const g of ings) {
+    const k = normName(g.name);
+    if (!k) continue;
+    if (first.has(k)) out.set(g.key, first.get(k)); else first.set(k, g.key);
+  }
+  return out;
+}
 
 /** 两段备注接起来：有一边空的就是另一边；已经写着的不重复写；有汉字用「；」，英文用「; 」 @param {string} a @param {string} b */
 function joinNote(a, b) {

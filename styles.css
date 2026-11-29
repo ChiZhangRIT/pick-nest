@@ -715,8 +715,12 @@ select.f-in { width: 100%; }
 .tm-hide { flex: none; font-size: 14px; }
 .tm-none { margin: 0 2px; }
 .tm-help { margin: 16px 2px 0; }
-/* 没有食谱时左边的「食材替换」不画：右边的「新建食谱」照样靠右 */
-.rcp-replace[hidden] + .tb-btn { margin-left: auto; }
+/* 没有食谱时左边的「食材替换」不画：右边的「AI 导入」「新建食谱」照样靠右 */
+.rcp-replace[hidden] + .tb-group { margin-left: auto; }
+.tb-group { display: inline-flex; align-items: center; gap: 4px; }
+/* 三个按钮放一行：中文的 320 宽也放得下；英文的字长，窄的手机上「AI Import」只留图标、再窄「New Recipe」也只留 +（字在 aria-label 里） */
+@media (max-width: 429px) { html[lang="en"] .rcp-ai .tb-label { display: none; } html[lang="en"] .rcp-ai { min-width: 44px; justify-content: center; } }
+@media (max-width: 359px) { html[lang="en"] .rcp-new .tb-label { display: none; } html[lang="en"] .rcp-new { min-width: 44px; justify-content: center; } }
 .rcp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .rcp-name { font-size: 17px; font-weight: 550; line-height: 1.35; overflow-wrap: anywhere; }
 .rcp-meta { font-size: 13px; line-height: 1.35; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1054,3 +1058,76 @@ body .recovery-screen .page { max-width: 720px; margin: 0 auto; padding: 0; }   
 .re-est-acts { display: flex; gap: 0 16px; margin: 2px 0 -6px; }
 .re-est .f-help { margin: 2px 0 0; }
 .est-hits .dish-opt-meta { white-space: normal; }
+
+/* ================= AI 导入（第 17 步） ================= */
+/* 「食谱」页的面板：文字、截图（一排缩略图，每张右上角 ×）、链接；进行中一个转圈的点 */
+.ai-text { min-height: 150px; font-size: 15px; }
+.ai-shots { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
+.ai-shots[hidden] { display: none; }
+.ai-shot { position: relative; width: 72px; height: 96px; border-radius: 10px; overflow: hidden; background: var(--fill); }
+.ai-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* × 叠在图的右上角：圆的深色底（浅色、深色的图上都看得清），点按区域照样 44px */
+.ai-shot-x { position: absolute; top: -6px; right: -6px; width: 44px; height: 44px; color: #fff; background: none; }
+.ai-shot-x::before { content: ""; position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0, 0, 0, .58); }
+.ai-shot-x .ic { position: relative; width: 14px; height: 14px; margin: -4px -4px 0 0; stroke-width: 2.4; }
+.ai-shot-x:hover { background: none; }
+/* 识别中不能去掉：× 变淡（不然点了没反应，像是坏了） */
+.ai-shot-x:disabled { opacity: .4; pointer-events: none; }
+.ai-add { width: 100%; border-style: dashed; color: var(--ink-2); }
+.ai-add .ic { width: 20px; height: 20px; }
+.ai-shot-msg { margin: 6px 2px 0; }
+.ai-shot-msg:empty { display: none; }
+.ai-foot-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }
+.ai-foot-line .f-help { margin: 0 2px; }
+.ai-clear { flex: none; font-size: 14px; }
+.ai-status { scroll-margin-bottom: 12px; display: flex; align-items: center; gap: 10px; margin: 12px 2px 0; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.ai-status:empty { display: none; }
+.ai-status.on::before { content: ""; flex: none; width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent-text); border-radius: 50%; animation: ai-spin .9s linear infinite; }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ai-status.on::before { animation: none; border-color: var(--accent-text); } }
+.ai-err { margin-top: 12px; scroll-margin-bottom: 12px; }
+.ai-err .f-err { margin: 0 2px; line-height: 1.5; }
+.ai-why { margin: 6px 0 0; padding-left: 1.3em; color: var(--ink-2); font-size: 13.5px; line-height: 1.5; }
+.ai-go-set { margin-top: 2px; font-size: 14px; }
+.ai-nokey-msg { margin: 0 2px; color: var(--ink-2); font-size: 15px; line-height: 1.6; }
+/* 编辑页上面那一条：「AI 导入的，请核对」、拿不准的地方（一条一行）；成品图那一栏「或者用导入的截图」 */
+.re-ai { display: block; margin: 0 0 16px; padding: 12px 14px; background: var(--warn-soft); color: var(--ink-2); line-height: 1.55; }
+.re-ai b { color: var(--warn); font-size: 15px; font-weight: 650; }
+.re-ai p { margin: 4px 0 0; }
+.re-ai-warn { margin: 2px 0 0; padding-left: 1.3em; }
+.re-ai-warn li + li { margin-top: 2px; }
+.re-ai-shots { margin-top: 10px; }
+.re-ai-shots > .small { margin: 0 2px 6px; }
+.re-ai-shot-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.re-ai-shot { width: 60px; height: 80px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--fill); }
+.re-ai-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.re-ai-shot:hover { border-color: var(--accent-line); }
+.re-ai-shot:disabled { opacity: .5; }
+/* 设置 → AI 导入：key 的密码框右边「显示」；型号的分段、说明、「从账户里挑」「试一下」；会发什么 */
+.aiset .ai-lead { margin-top: 16px; }
+.ai-sec { margin-top: 20px; }
+.ai-sec > .group-h { margin-top: 0; }
+.ai-key-wrap { display: flex; align-items: center; gap: 8px; }
+.ai-key-wrap .f-in { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
+.ai-eye { flex: none; min-width: 64px; }
+.ai-key-status { margin: 8px 2px 0; }
+.ai-del { margin-top: 10px; }
+.ai-del[hidden] { display: none; }
+.ai-key-safe { margin: 12px 2px 0; }
+.ai-seg { display: flex; width: 100%; }
+.ai-seg > button { flex: 1; }
+.ai-about { margin: 8px 2px 0; }
+.ai-model-form .f-row { margin-top: 14px; }
+.ai-model-form .f-row[hidden] { display: none; }
+.ai-pick { margin-top: 4px; }
+.ai-test-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.ai-test-row .f-help { margin: 0; }
+.ai-test { flex: none; }
+.ai-test-out { margin: 8px 2px 0; line-height: 1.5; }
+.ai-test-out:empty { display: none; }
+.ai-test-out.ai-ok { color: var(--accent-text); }
+.ai-privacy .small { line-height: 1.65; color: var(--ink-2); }
+.ai-privacy .small + .small { margin-top: 10px; }
+.ai-pick-help { margin: 0 2px 10px; }
+.ai-pick-row { justify-content: space-between; font-size: 16px; }
+.ai-pick-id { min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }

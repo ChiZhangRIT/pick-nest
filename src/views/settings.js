@@ -1,5 +1,6 @@
 // 设置（#/settings），从上到下和 Babble 一样：语言（没有组名）、同步（「多设备同步」，右边是同步状态的小标签，进 #/settings/sync，views/sync.js）、
-// 商店和分类（进 #/settings/stores、#/settings/categories，页面在 views/manage.js）、饮食（「饮食目标」进 #/settings/goals，views/goals.js；下面写着设了多少）、外观、数据（「备份与恢复」进 #/settings/data，views/data.js；
+// 商店和分类（进 #/settings/stores、#/settings/categories，页面在 views/manage.js）、饮食（「饮食目标」进 #/settings/goals，views/goals.js；下面写着设了多少）、
+// AI 导入（「AI 导入食谱」进 #/settings/ai，views/aiSettings.js；下面写着用的型号，没填 key 时说一句）、外观、数据（「备份与恢复」进 #/settings/data，views/data.js；
 // 「最近删除」进 #/deleted，后面是几项）、关于（版本号；新版本下载好了也在这里说）。每组下面一句：同步说仓库 / 没开时说是什么，数据说上次备份是几天前。
 // 语言、外观是本机设置（picknest.local），改了不通知订阅者：外观换完就地更新这一组按钮（不换掉按钮，焦点和读屏的位置不丢），
 // 换语言由 app 就地重画所有页面（保留滚动；下拉框带 data-fid，重画后焦点回到它上面）。
@@ -12,6 +13,8 @@ import { storesPage, categoriesPage } from './manage.js';
 import { syncPage } from './sync.js';
 import { dataPage, backupReminder } from './data.js';
 import { goalsPage } from './goals.js';
+import { aiPage } from './aiSettings.js';
+import { aiSettings } from '../core/aiImport.js';
 import { goalsOf } from '../core/log.js';
 import { macroText, nowrapParts } from '../ui/logSheet.js';
 
@@ -25,12 +28,19 @@ const sec = (id, title, kids, foot = null) => h('section.set-sec', { id: id ? 's
 const row = (label, control) => h((/^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName) ? 'label' : 'div') + '.group-row.set-row', null,
   h('span.set-label', null, label), control);
 
+/** 设置首页「AI 导入」下面那句：填了 key 写用的型号，没填说还没填 @param {any} local */
+function aiFoot(local) {
+  const a = aiSettings(local);
+  return a.key ? t('ai.footOn', { name: a.model }) : t('ai.footOff');
+}
+
 export function render(main, params, ctx) {
   if (params.sub === 'stores') return storesPage(main, params, ctx);
   if (params.sub === 'categories') return categoriesPage(main, params, ctx);
   if (params.sub === 'sync') return syncPage(main, params, ctx);
   if (params.sub === 'data') return dataPage(main, params, ctx);
   if (params.sub === 'goals') return goalsPage(main, params, ctx);
+  if (params.sub === 'ai') return aiPage(main, params, ctx);
   const page = h('div.page.set');
   const updateLine = h('p.small.set-update', { role: 'status' }, t('set.updateReady'));
   const langRow = LANG_ROW[ctx.lang()] || LANG_ROW['zh-Hans'];
@@ -80,6 +90,8 @@ export function render(main, params, ctx) {
       go('/settings/categories', t('set.categories')),
     ]),
     sec('food', t('log.goalsH'), [go('/settings/goals', t('log.goals'))], goalsFoot),
+    // AI 导入：key 是本机设置，这一句在这一页画的时候定（从设置 → AI 导入回来时整页重新画）
+    sec('ai', t('ai.title'), [go('/settings/ai', t('ai.setRow'))], h('div.group-foot', null, aiFoot(ctx.local))),
     sec('look', t('set.lookH'), [row(t('set.theme'), themeSeg())]),
     sec('data', t('set.dataH'), [
       go('/settings/data', t('set.data')),

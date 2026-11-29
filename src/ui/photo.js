@@ -168,3 +168,16 @@ export function photoPool(ctx, root) {
     },
   };
 }
+
+/**
+ * 还没存进图片库的图（AI 导入选的截图，第 17 步）的缩略图：blob → object URL，同一个 blob 只建一次；用完（面板关了、页面清理时）revoke() 全部放掉
+ * 页面不自己 URL.createObjectURL，和 photoPool 一样在这里管
+ */
+export function blobUrls() {
+  const urls = new Map();
+  return {
+    /** @param {Blob} blob */
+    url(blob) { if (!urls.has(blob)) urls.set(blob, URL.createObjectURL(blob)); return urls.get(blob); },
+    revoke() { for (const u of urls.values()) { try { URL.revokeObjectURL(u); } catch (e) { /* 已经放掉了 */ } } urls.clear(); },
+  };
+}

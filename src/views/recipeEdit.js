@@ -25,15 +25,21 @@
 // 第 15 步：下面一块「按食材估算」：按这一页现在写的食材（还没保存的也算）估算的每人份（core/estimate.js），「明细」打开估算的明细
 //   （ui/estimateSheet.js，能指定、自己填食材的营养，存进 foods 马上生效，不算这一页的修改），「填进去」把估算的数填进上面四格（再改、保存才算；没写几人份的一整道、usableEstimate 不过的不给填，说一句为什么）。
 //   上面四格没填时食谱用估算的，填了以手动的为准。打字、改食材时跟着重算；别处改了 foods（撤销、同步）也重算（onChange）
+// 第 17 步 AI 导入：「食谱」页的 AI 导入面板（ui/aiImport.js）识别好了，把结果交给这里（handOff，地址 #/r/new?ai=<一次性的记号>）：
+//   打开的是新建食谱、还没保存，马上另存成草稿（和平时的草稿一样，多记着 ai：AI 说的拿不准的地方），地址换回 #/r/new；
+//   上面一条「AI 导入的，请核对」和拿不准的地方（App 被关掉、下次接着改时照样有）；食材已经按类别排好，重复的照样在那一行下面提醒（repeatedRows）；
+//   这次选的截图能挑一张当成品图（成品图那一栏「或者用导入的截图」，默认不选）。点「保存」才存，存好了贴的东西（面板里的）才清掉；
+//   「取消」照常先问，回到「食谱」页再打开面板，贴的东西都还在。记号对不上（点了「继续编辑」没换过来、旧的地址）就照平常打开
 import { h, icon, keepUnderFinger } from '../ui/dom.js';
 import { t } from '../i18n.js';
 import { field, showErr, onEnter } from '../ui/form.js';
 import { liveRecipe, validateRecipe, saveRecipe, sortIngredients, placeIngredients, duplicateOf, mergeIngredient, tagChoices, addTag, removeTag, hasTag,
-  tagLabel, tagId } from '../core/recipes.js';
+  tagLabel, tagId, repeatedRows } from '../core/recipes.js';
 import { formatQty, readQty, stepQty } from '../core/parse.js';
 import { canon, newId, normName, hash64, normalizeTags, normalizePhoto, TAG_GROUPS, NUTRIENTS } from '../core/store.js';
 import { photoInUse } from '../core/photo.js';
-import { photoPool, encodePhoto, PhotoError } from '../ui/photo.js';
+import { photoPool, encodePhoto, PhotoError, blobUrls } from '../ui/photo.js';
+import { importShots, clearImport } from '../ui/aiImport.js';
 import { collatorFor } from '../core/group.js';
 import { isObj } from '../core/util.js';
 import { pasteSheet } from '../ui/pasteIngredients.js';
@@ -57,6 +63,30 @@ export function workingCopy(r) {
 /** 每人份营养 → 四个输入框里的字（没填的是空的；旧版的草稿、坏了的整理一下） @param {any} n */
 function nutStrings(n) {
   return Object.fromEntries(NUTRIENTS.map(k => [k, isObj(n) && n[k] != null ? String(typeof n[k] === 'number' ? formatQty(n[k]) : n[k]) : '']));
+}
+
+// ---------- AI 导入交过来的（第 17 步） ----------
+/** @type {{ token: string, w: any, ai: { warnings: string[], more: number } } | null} 等着新建食谱的编辑页来拿的那一份（只拿一次） */
+let handoff = null;
+/**
+ * AI 导入好了：先放在这里，返回地址上带的记号（#/r/new?ai=<记号>）。不直接写进另存的草稿：双栏时右栏可能正开着新建食谱，
+ * 换页时问了「放弃」，那一页会删掉 picknest.draft.recipe.new——写早了就被它删了；由新打开的编辑页自己拿、自己存
+ * @param {any} w 编辑页的工作副本（core/aiImport.js 的 aiDraft） @param {{ warnings: string[], more: number }} ai
+ */
+export function handOff(w, ai) {
+  const token = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  handoff = { token, w, ai };
+  return token;
+}
+/** 本机有没有一份没保存的新食谱（AI 导入会换掉它，先问） @param {any} [storage] */
+export function hasNewDraft(storage = defaultStorage()) {
+  try { const d = storage && JSON.parse(storage.getItem(DRAFT_PREFIX + 'new') || 'null'); return isObj(d) && isObj(d.w) && Array.isArray(d.w.ings); } catch (e) { return false; }
+}
+/** 草稿里记着的 AI 导入的说明：拿不准的地方（最多 10 条字）、没放进来的食材有几样、是哪一次导入的（id：截图按它拿、保存了按它清）；不是 AI 导入的 → null @param {any} a */
+function aiInfoOf(a) {
+  if (!isObj(a)) return null;
+  return { warnings: Array.isArray(a.warnings) ? a.warnings.filter(x => typeof x === 'string' && x.trim()).slice(0, 10) : [], more: Number.isInteger(a.more) && a.more > 0 ? a.more : 0,
+    id: typeof a.id === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(a.id) ? a.id : '' };
 }
 
 /** 本机另存的编辑食谱草稿里用着的图（sha）：放弃这一页时不能删掉别的草稿里刚加的那张 @param {any} storage */
@@ -95,12 +125,17 @@ export function render(main, params, ctx, deps = {}) {
   let persistTimer = null;
   function persist() {
     clearTimeout(persistTimer); persistTimer = null;
-    try { if (!storage) return; if (dirty()) storage.setItem(draftKey, JSON.stringify({ w, place: [...fresh], at: Date.now() })); else storage.removeItem(draftKey); } catch (e) { /* 存不下就算了：只是保险 */ }
+    try { if (!storage) return; if (dirty()) storage.setItem(draftKey, JSON.stringify({ w, place: [...fresh], at: Date.now(), ...(aiInfo ? { ai: aiInfo } : {}) })); else storage.removeItem(draftKey); } catch (e) { /* 存不下就算了：只是保险 */ }
   }
   const persistSoon = () => { clearTimeout(persistTimer); persistTimer = setTimeout(persist, 400); };
   function dropDraft() { clearTimeout(persistTimer); persistTimer = null; try { if (storage) storage.removeItem(draftKey); } catch (e) { /* 同上 */ } }
 
-  const saved = readDraft(), draft = saved && saved.w;
+  // AI 导入交过来的（记号对得上才拿）：换掉原来那份新建食谱的草稿（它刚加的图下面没人用了就删掉）
+  const ho = isNew && handoff && params.query && params.query.ai === handoff.token ? handoff : null;
+  if (ho) handoff = null;
+  const before = ho ? readDraft() : null;
+  const saved = ho ? { w: ho.w, place: [], ai: ho.ai } : readDraft(), draft = saved && saved.w;
+  const aiInfo = isNew ? aiInfoOf(saved && saved.ai) : null;
   const w = draft ? { ...workingCopy(src), ...draft, ings: draft.ings.map(g => ({ key: String(g.key || newId('g_')), name: String(g.name ?? ''), qty: String(g.qty ?? ''), unit: String(g.unit ?? ''), note: String(g.note ?? ''), optional: g.optional === true })) } : workingCopy(src);
   // 旧版存的草稿没有标签、ordered：用这道食谱现在的；坏了的整理一下
   w.tags = normalizeTags(draft && draft.tags !== undefined ? draft.tags : w.tags);
@@ -146,6 +181,9 @@ export function render(main, params, ctx, deps = {}) {
   // 接着上次的草稿：草稿里换上的那张也是这个编辑页加的（放弃草稿时一样要删，不然一直留在本机）
   if (draft && w.photo && !(src && src.photo && src.photo.sha256 === w.photo.sha256)) added.add(w.photo.sha256);
   let photoBusy = false, photoErr = '';
+  // AI 导入的截图（这次打开 App 期间、就是做出这份草稿的那一次导入发的；App 被关掉过、后来又导入了别的就没有）：能挑一张当成品图，默认不选
+  const shots = aiInfo ? importShots(aiInfo.id) : [];
+  const shotUrls = blobUrls();
   /** @type {Promise<boolean> | null} */
   let photoJob = null;                // 正在处理的那张（保存时先等它：不然存下的是没有这张图的食谱，处理好的图也被当成没用的删掉）
   const photoIn = h('input', { type: 'file', accept: 'image/*', hidden: true, dataset: { fid: 're-photo-file' },
@@ -160,6 +198,9 @@ export function render(main, params, ctx, deps = {}) {
     if (!p) {
       photoBox.replaceChildren(...[
         h('button.btn.re-photo-add', { type: 'button', disabled: photoBusy, dataset: { fid: 're-photo-add' }, onclick: () => photoIn.click() }, icon('photo'), t('rcp.photo.add')),
+        shots.length ? h('div.re-ai-shots', null, h('p.small.muted', null, t('ai.useShot')),
+          h('div.re-ai-shot-row', null, shots.map((sh, i) => h('button.re-ai-shot', { type: 'button', disabled: photoBusy, 'aria-label': t('ai.useShotN', { n: i + 1 }), dataset: { fid: 're-ai-shot-' + sh.id },
+            onclick: () => { if (!photoBusy) { photoJob = processPhoto(null, sh); } } }, h('img', { src: shotUrls.url(sh.blob), alt: '', width: sh.w, height: sh.h, decoding: 'async' }))))) : null,
         status, err, photoIn].filter(Boolean));
       return;
     }
@@ -177,13 +218,14 @@ export function render(main, params, ctx, deps = {}) {
     photoJob = processPhoto(file);
     return photoJob;
   }
-  async function processPhoto(file) {
+  /** ready：已经压好的（AI 导入的截图：本来就是长边 1600 px 的 JPEG，不再压一次） */
+  async function processPhoto(file, ready = null) {
     photoBusy = true; photoErr = '';
     drawPhoto();
     let put = null, size = null;
     try {
       if (!ctx.photos) throw new Error('no-store');
-      const out = await encode(file);
+      const out = ready ? { blob: ready.blob, w: ready.w, h: ready.h } : await encode(file);
       size = out;
       try { put = await ctx.photos.put(out.blob); } catch (e) { throw new Error('store'); }
     } catch (e) {
@@ -234,6 +276,8 @@ export function render(main, params, ctx, deps = {}) {
   const dismissed = new Map();        // key → 点了「仍然加一行」时的名字（normName）：同一个名字不再提醒
   const dupSlots = new Map();         // key → 这一行里放提醒的地方（就地改，不重画）
   const emptyNote = h('p.group-foot.re-empty', null, t('rcp.rowsEmpty'));
+  // AI 导入的一整张一次进来：和上面某一行重复的那几行一打开就提醒（平时是写好名字时才查）
+  if (aiInfo) for (const [k, of] of repeatedRows(w.ings)) prompts.set(k, of);
   const nameOf = (g, i) => g.name.trim() || t('rcp.rowN', { n: i + 1 });
   const focusFid = (fid) => { const el = fid ? main.querySelector(`[data-fid="${fid}"]`) : null; if (el) el.focus({ preventScroll: true }); return el; };
   function drawRows() {
@@ -478,8 +522,16 @@ export function render(main, params, ctx, deps = {}) {
     nutIns.kcal.focus();
   }
 
-  const banner = draft && dirty() ? h('div.lp-banner.re-draft', { role: 'status' }, h('span', null, t('rcp.draftBack')),
-    h('button.btn.small', { type: 'button', dataset: { fid: 're-drop' }, onclick: () => discard() }, t('rcp.draftDrop'))) : null;
+  // AI 导入的：「请核对」和 AI 说的拿不准的地方（它写的字，只当文字放）；没放进来的食材有几样。不给「放弃修改」：不要了点「取消」
+  const banner = aiInfo && dirty() ? h('div.lp-banner.re-ai', { role: 'status' },
+    h('div.re-ai-text', null,
+      h('b', null, t('ai.banner')),
+      h('p', null, t('ai.bannerHelp')),
+      aiInfo.warnings.length ? h('p.re-ai-warn-h', null, t('ai.bannerWarn')) : null,
+      aiInfo.warnings.length ? h('ul.re-ai-warn', null, aiInfo.warnings.map(x => h('li', null, x))) : null,
+      aiInfo.more ? h('p', null, t('ai.more', { n: aiInfo.more })) : null))
+    : draft && dirty() ? h('div.lp-banner.re-draft', { role: 'status' }, h('span', null, t('rcp.draftBack')),
+      h('button.btn.small', { type: 'button', dataset: { fid: 're-drop' }, onclick: () => discard() }, t('rcp.draftDrop'))) : null;
 
   main.append(navbar, h('div.page.form.re-form', null,
     banner,
@@ -496,6 +548,13 @@ export function render(main, params, ctx, deps = {}) {
   drawPhoto();
   for (const g of TAG_GROUPS) drawTags(g);
   if (isNew && !draft) nameIn.focus({ preventScroll: true });
+  if (ho) {
+    // 马上另存（App 随时可能被关掉）、地址换回 #/r/new（刷新、下次打开都是接着改这份草稿，不会再找那个记号）；换掉的那份草稿里刚加的图没人用了就删掉
+    persist();
+    if (ctx.replaceHash) ctx.replaceHash('/r/new');
+    const old = before && normalizePhoto(before.w.photo);
+    if (old) sweep([old.sha256]);
+  }
 
   // ---------- 保存、取消 ----------
   let saving = false;
@@ -542,6 +601,7 @@ export function render(main, params, ctx, deps = {}) {
     done = true;
     dropDraft();
     sweep();                            // 换掉了的、加了又删掉的（存好的那张有食谱用着，不删）
+    if (aiInfo) clearImport(aiInfo.id);  // AI 导入的存好了：面板里贴的还是那一次的（之后没改过）就不用再留着
     ctx.guard(null);
     if (!target) ctx.navigate('/r/' + encodeURIComponent(res.id), { replace: true });
     else ctx.back(backTo);
@@ -595,6 +655,7 @@ export function render(main, params, ctx, deps = {}) {
       window.removeEventListener('pagehide', onPageHide);
       if (!done) persist(); else dropDraft();
       photos.revoke();
+      shotUrls.revoke();
     },
   };
 }

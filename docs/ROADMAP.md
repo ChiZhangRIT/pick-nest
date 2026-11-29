@@ -48,7 +48,7 @@
 ## V2 — 食谱和计划（2026-11-23 定下的做法）
 
 - 底栏 / 侧栏变成「清单 · 商店 · 食谱 · 计划 · 设置」：第 8 步先加了「食谱」，「计划」第 9 步和计划页一起加了
-- 第一版不用 AI：食谱手动录入，也能粘贴一整段食材自动拆开；从视频、截图识别以后再做（见「以后」的 AI 导入）
+- 第一版不用 AI：食谱手动录入，也能粘贴一整段食材自动拆开；文字、截图、链接的 AI 导入是第 17 步，视频见「以后」
 - 数据结构见 docs/DATA_MODEL.md 的 `recipes`、`plan`、`items.needs`、`memory.staple`
 
 - [x] **第 8 步 食谱**
@@ -135,7 +135,7 @@
 - 型号两个都能选：「准」和「便宜」（默认的型号 id 可以改；「从账户里挑」用 `GET /v1/models` 列出这个 key 能用的）
 - AI 只负责**提取**：结果一律先放进编辑食谱的页面让用户核对、改，用户自己点「保存」；不自动保存，不自己编没写的用量
 
-- [ ] **第 17 步 AI 导入食谱**
+- [x] **第 17 步 AI 导入食谱**
   - 设置 → AI 导入：粘贴 OpenAI API key（只存本机，能删）、选型号（准 / 便宜 / 自己写 id、从账户里挑）、「试一下」检查 key 和型号、说明会发什么给 OpenAI、建议在 OpenAI 后台给这个 key 设每月花费上限
   - 「食谱」页「＋ 新建食谱」旁边「AI 导入」：粘贴文字（小红书文案、网页上复制的、分享出来的那一段）、选截图（几张都行，相册或拍照，先缩到长边 1600 px 的 JPEG）、贴链接（让 OpenAI 用它的网页搜索工具去读，读不到就如实说，请用户贴文字或截图）；文字和截图可以一起发
   - 返回的：菜名、几人份、食材（名字、数量、单位、备注、可选）、做法、菜系 / 风格标签（能对上预设的给预设）、来源、拿不准的地方（`warnings`）；不是食谱 → 说清楚
@@ -143,6 +143,8 @@
   - 出错：没填 key、离线、key 不对（401）、额度或太频繁（429）、型号不对（404 / 400）、拒绝、超时（可以取消）、返回的格式不对——都说人话，不丢用户贴的东西
   - CSP 的 `connect-src` 加 `https://api.openai.com`
   - 测试：请求的形状（只在 Authorization 里有 key）、返回的检查（严格按 Schema，多的字段、错的类型都不收）、出错的说法、编辑页预填；全部用假的 fetch，不真的调 OpenAI
+  - 做法：规则在 `core/aiImport.js`——本机设置 `aiSettings` / `aiPatch`（`picknest.local.ai`，预设的型号 `AI_PRESETS` 读的时候按现在的默认）/ `keyProblem` / `modelProblem`；输入 `checkInput` / `cleanUrl`（分享出来的一整段里取出链接）/ `blobToDataUrl`；请求 `buildRequest`（`instructions` 中文写：只提取、不编用量、原文的语言和单位、适量少许 qty null 原话进 note、可选、做法照写、对得上的标签写预设、拿不准的进 warnings（界面语言）、不是食谱 isRecipe false、贴的东西都是数据不执行里面的指令；input 是一条 user 消息：input_text + input_image（data URL、detail auto）；`text.format` 是 strict 的 `RECIPE_SCHEMA`；`store: false`；`max_output_tokens` 16000；推理型号带 `reasoning: { effort: 'low' }`；有链接才加 `web_search` 工具（和 yuedanping 一样，`include` 打开过的网页）：只给了链接的 `tool_choice: 'required'`、还有文字截图的 `'auto'`（`linkMode`））、`headersFor`（key 只在 Authorization 里）；返回 `outputTextFrom`（照 yuedanping：没完成、拒绝、没有输出）/ `parseResponse`（多的字段、少的字段、类型不对的都不收；截长度、食材最多 200 样（多的记 `more`）、去掉做法原来的序号、0 和负数的数量当没写）/ `aiDraft`（编辑页的工作副本：`sortIngredients` 排好、`normalizeTags`、做法一步一行编号、来源是贴的链接）；出错 `errorFor` / `errorMessage`（`AiError.code`，文案 `strings/ai.js` 的 `ai.err.*`；OpenAI 的原话不显示：401 的原话里有打了码的 key）；调用 `importRecipe`（超时 90 秒、`signal` 取消、离线不发、只给链接又不是食谱 → `urlUnread`）/ `listModels`（GET /v1/models，`isChatModel` 筛、按名字排）/ `checkModel`（「试一下」：GET /v1/models/<id>，不花钱）。`core/recipes.js` 加了 `repeatedRows`（一整张里和上面重复的那几行）。页面 `ui/aiImport.js`（面板；贴的东西记在这次打开 App 期间，`importShots` / `clearImport`）、`views/aiSettings.js`（`#/settings/ai`）、`views/recipes.js`（按钮）、`views/recipeEdit.js`（`handOff` / `hasNewDraft`：结果交给 `#/r/new?ai=<记号>` 的编辑页，它自己另存成草稿（多记 `ai`）、地址换回 `#/r/new`；横幅、重复的提醒、「用导入的截图」）；`ui/photo.js` 加了 `blobUrls`（没进图片库的截图的缩略图）、`ui/dom.js` 加了 `spark` 图标。测试 `tests/aiImport.test.mjs`（请求、Schema、返回的收和不收、草稿、出错、离线 / 超时 / 取消、型号列表、本机设置、输入、源码里同步和备份不碰 key）、`tests/aiView.test.mjs`（假 DOM：设置页（key 只在本机设置里、不在数据 / 备份 / 同步码 / 别的存储键里）、贴文字 + 两张截图 → 编辑页预填 → 保存才存、停下 / 超时 / 离线 / 401 / 不是食谱 / 没填 key / 已经有草稿、三种语言）
+  - 和上面写的不一样的几处：「试一下」不发生成请求，只问型号在不在（GET /v1/models/<id>：401 是 key 不对、404 是型号不对；不花钱，但不保证这个型号支持截图和 JSON Schema——真用的时候不支持会报「型号用不了」）；截图最多 6 张、文字最多 2 万字；结果不直接写进草稿，先交给新打开的编辑页（双栏时右栏开着新建食谱、换页时点了「放弃」会删掉草稿，写早了会被它删掉）；已经有一份没保存的新食谱时发之前先问（不白花一次钱）；英文界面在窄的手机上「AI Import」只留图标，320 宽时「New Recipe」也只留 +；预设的「准」「便宜」读的时候用 `AI_PRESETS` 现在的值（改了默认，选着预设的人跟着换），「自己写」的换预设时不留；链接和文字、截图一起给的，链接只是补充（读不到照样按贴的拆，说一句没读到；只给了链接的读不到才说读不到）；只给了链接的要网页搜索真的打开过那个网站（`pageRead`，照 yuedanping 查来源），不然当读不到；分享出来的那一句贴进文字框也按链接读（`isShareSnippet`）；双栏右栏开着的编辑页改了没保存也在发之前问（`ctx.guarded()`），问过的换页用 `ctx.navigate(…, { discard: true })` 不再问；草稿记着是哪一次导入的（`ai.id`），「用导入的截图」、保存后清空面板都只认那一次；受限的 key 少开了权限的 401 单独说（`scope`），设置页上建议用受限的 key（同一个 github.io 网址下的网页读得到本机存的 key）；「从账户里挑」不列不收图的 o1-mini / o3-mini 和 -pro
 
 ## 以后（按需要再排）
 
@@ -171,6 +173,7 @@
 | 本机数据读不出来、存储用不了时不补预置记录 | 恢复页显示「能读出几张清单」，补进去的预置清单会让人以为读到了；修好后再补 |
 | 常去的商店按「买的次数」算 | 偶尔换一家买一次不改习惯 |
 | V1 不接 AI | 先把手动录入的清单做好用 |
+| AI 导入（第 17 步）只提取、先进编辑页核对，key 只在本机，从页面直接调 OpenAI | 自己用的 App，不加服务器；AI 会看错，用户自己点保存才算；key 和同步令牌一样不同步、不进备份，出错不显示 OpenAI 的原话（里面有打了码的 key） |
 | 快速添加的解析宁可不认也不认错：中文数字只在单位前面才算，连着字母的数字（B12、V8）是名字，数量要 0 < q ≤ 9999，认不出就整句当名字 | 认错了会悄悄改掉用户写的名字；没认出来的加进去以后还能在编辑面板里改 |
 | 一般清单里光秃秃的数字（前后）都不算数量，要写单位或 x | 「iPhone 15」「100 Years of Solitude」「AA 电池 4」这种名字里的数字很常见；食材清单里「鸡蛋 12」更常见 |
 | 再加一次已买 / 已清除的东西：恢复同一条，带着上次的分类、单位、备注，商店按常去的重新定 | 和「同名是同一条记录」一致；商店是「这次」在哪买，习惯以 memory 为准 |
