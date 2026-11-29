@@ -184,7 +184,7 @@ test('换布局、双栏、搜索、旧的购物模式地址、屏幕常亮：�
   } finally { dom.restore(); }
 });
 
-test('每个画面最上面一行是吸顶的栏（照 house-ledger：iOS 26 主屏幕 App 看到贴着最上面的吸顶栏才不画状态栏下面的模糊）：顶层页面是 .top-bar，推入的页面是 .lp-nav，宽屏的侧栏整个吸顶，安全模式也有空的一行；键盘给的焦点被挡住时滚出来；不再空出一截来躲；顶上的东西一律用 --top-inset', async () => {
+test('每个画面最上面一行是吸顶的栏（照 house-ledger：iOS 26 主屏幕 App 看到贴着最上面的吸顶栏才不画状态栏下面的模糊）：顶层页面是 .top-bar，推入的页面是 .lp-nav，宽屏的侧栏整个吸顶，安全模式、恢复页也有空的一行；键盘 Tab 给的焦点被挡住时滚出来；不再空出一截来躲；顶上的东西一律用 --top-inset', async () => {
   const fs = await import('node:fs');
   const raw = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -211,8 +211,14 @@ test('每个画面最上面一行是吸顶的栏（照 house-ledger：iOS 26 主
   assert.match(app, /el\.replaceChildren\(topBar\(\), h\('div\.page'/, 'safeMode 上面一行空的吸顶栏');
   assert.match(app, /m\.el\.append\(topBar\(\), h\('div\.detail-empty'/);
   assert.ok(rule('.safe-mode').includes('margin-top: 8px'));
-  // 键盘给的焦点被吸顶的栏挡住时滚出来（WebKit 给焦点时不看 scroll-margin / scroll-padding，ui/dom.js 的 revealFocused；tests/dom.test.mjs 查怎么滚）
-  assert.match(app, /document\.addEventListener\('focusin', e => \{[^}]*revealFocused\(e\.target, pane, scroller\(pane\)\)/);
+  // 键盘 Tab 给的焦点被吸顶的栏挡住时滚出来（WebKit 给焦点时不看 scroll-margin / scroll-padding，ui/dom.js 的 revealOnTab / revealFocused；
+  // tests/dom.test.mjs 查怎么滚、只管 Tab，下面一个测试查重画放回焦点时不跳）；不再每次 focusin 都管
+  assert.match(app, /revealOnTab\(document, el => \(el && el\.closest \? el\.closest\('#main > \.pane'\) : null\), pane => scroller\(pane\)\);/);
+  assert.doesNotMatch(app, /addEventListener\('focusin'/);
+  // 本机数据坏了时盖在最上面的恢复页也是一个画面：第一行是空的吸顶栏（ui/recovery.js），滚动的容器自己不留上边、左右的边（吸顶从 padding 里面算），边距在 .page 上
+  assert.match(fs.readFileSync(new URL('../src/ui/recovery.js', import.meta.url), 'utf8'), /main\.replaceChildren\(topBar\(\), h\('div\.page'/);
+  assert.doesNotMatch(rule('.recovery-screen'), /padding/);
+  assert.ok(rule('body .recovery-screen .page').includes('padding: 0 max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left))'));
   // 大标题不再自己留顶上的空：按钮那一行在吸顶的栏里；page-head 里不放按钮（:has(> .toolbar) 那条去掉了）
   assert.ok(rule('.page-head').includes('padding: 0 20px 10px'));
   assert.doesNotMatch(css, /page-head:has/);
@@ -227,7 +233,6 @@ test('每个画面最上面一行是吸顶的栏（照 house-ledger：iOS 26 主
     ['.item-row', 'scroll-margin-top: calc(128px + var(--top-inset))'],
     ['.plan-day', 'scroll-margin: calc(52px + var(--top-inset))'],                        // 滚到今天：让开吸顶的栏（44）再留 8
     ['dialog.sheet, dialog.sheet.wide, dialog.sheet.confirm', 'max-height: min(92dvh, calc(100dvh - var(--top-inset)))'],
-    ['.recovery-screen', 'padding: max(20px, var(--top-inset))'],
   ]) assert.ok(rule(sel).includes(want), `${sel}：${want}`);
   // 提示条放到顶上时量的也是 --top-inset，并且放在顶层页面吸顶的栏下面
   const dom = fs.readFileSync(new URL('../src/ui/dom.js', import.meta.url), 'utf8');
@@ -317,4 +322,58 @@ test('三种布局里每个画面的第一个子元素都是吸顶的栏：顶�
     assert.ok(cls(main.children[0].children[0]).includes('top-bar'));
     window.__picknest.ctx.setLang('zh-Hans');
   } finally { delete Element.prototype.scrollIntoView; dom.restore(); }
+});
+
+test('重画以后放回焦点（focus({ preventScroll: true })）不把用户滚走的页面拉回去：只有刚按了 Tab 挪过去的焦点才往回滚、露到吸顶的栏下面', async () => {
+  const storage = fakeStorage();
+  const loc = { hash: '#/', protocol: 'http:' };
+  const dom = installDom({ localStorage: storage, location: loc, history: { state: {}, replaceState(s, title, hash) { loc.hash = hash; }, back() {} },
+    navigator: { languages: ['zh-CN'], locks: { request: async (name, fn) => fn() } },
+    matchMedia: () => ({ matches: false, addEventListener() {} }), setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, requestAnimationFrame: () => 0,
+    // 吸顶的栏（.top-bar）盖到 44；别的都在屏幕上面（-200，早被滚出去了）。用过键盘以后程序给的焦点也算 :focus-visible
+    getComputedStyle: el => ({ position: el.classList && el.classList.contains('top-bar') ? 'sticky' : 'static', bottom: '24px' }),
+    MutationObserver: class { observe() {} disconnect() {} }, CSS: { escape: String } });
+  const proto = Element.prototype, saved = { focus: proto.focus };
+  Object.assign(proto, {
+    getBoundingClientRect() { return this.classList.contains('top-bar') ? { top: 0, bottom: 44 } : { top: -200, bottom: -156 }; },
+    matches(q) { return q === ':focus-visible'; },
+    closest(sel) {
+      if (sel !== '#main > .pane') return null;
+      for (let el = this; el; el = el.parent) if (el.parent && el.parent.id === 'main' && el.classList.contains('pane')) return el;
+      return null;
+    },
+    // 给焦点时像浏览器一样冒一个 focusin 到 document（app.js 在那里听）
+    focus() { saved.focus.call(this); for (const fn of document.events.focusin || []) fn({ target: this }); },
+  });
+  try {
+    const shell = new Element('div'); shell.className = 'app';
+    for (const id of ['side', 'main']) { const el = new Element('div'); el.id = id; shell.append(el); }
+    const tabs = new Element('nav'); tabs.id = 'tabs';
+    dom.doc.body.append(shell, tabs);
+    await import('../src/app.js?test=focus-restore');
+    const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => queueMicrotask(r)); };
+    await settle();
+    const main = dom.doc.querySelector('#main'), sc = dom.doc.scrollingElement;
+    const fid = (f) => main.querySelector(`[data-fid="${f}"]`);
+    // 首页「编辑」：每张清单一对 ↑↓（带 data-fid，整页重画后焦点放回同一个按钮）
+    if (!fid('mv-down-l_groceries')) await fid('lists-edit').fire('click');
+    const btn = fid('mv-down-l_groceries');
+    assert.ok(btn);
+    btn.focus();
+    sc.scrollTop = 546;                                      // 用触控板把按钮滚出去了
+    window.__picknest.ctx.put('stores', { name: '编的商店' });   // 像同步拉下来的：首页整页重画
+    await settle();
+    const again = fid('mv-down-l_groceries');
+    assert.notEqual(again, btn, '整页重画过');
+    assert.equal(document.activeElement, again, '焦点放回同一个按钮');
+    assert.equal(sc.scrollTop, 546, '放回焦点不滚：页面不跳回去');
+    // 刚按了 Tab（Shift+Tab 也是 Tab 键）挪过去的：往回滚到栏下面再留 8px
+    for (const fn of document.events.keydown) fn({ key: 'Tab', shiftKey: true, target: document.body, preventDefault() {} });
+    again.focus();
+    assert.equal(sc.scrollTop, 546 - (44 + 200) - 8);
+  } finally {
+    for (const k of ['getBoundingClientRect', 'matches', 'closest']) delete proto[k];
+    proto.focus = saved.focus;
+    dom.restore();
+  }
 });

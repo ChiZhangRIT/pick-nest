@@ -1,7 +1,7 @@
 // 本机数据读不出来时盖在整个 App 上的恢复页（app.js 的 recoveryScreen）。这时修改和同步都已经暂停，原始数据不会被覆盖。
 // 按钮：下载原始数据、重新读取、从备份恢复（选一个备份文件）、从云端恢复（开过同步才有：只读地取仓库里现在的那一份）、保留读得出来的部分继续用。
 // 后三个都是 ctx.repairData：和读得出来的部分逐条合并，替换之前 persistence.recover 先把原件存档（以后在「设置 → 备份与恢复」里还能下载）。
-import { h, download } from './dom.js';
+import { h, download, topBar } from './dom.js';
 import { t } from '../i18n.js';
 import { readBackup, BackupError } from '../core/backup.js';
 import { SyncError } from '../core/sync.js';
@@ -43,7 +43,8 @@ export function recoveryPanel(main, ctx) {
   const n = c => Object.values(ctx.state.data[c] || {}).filter(r => !r.deleted).length;
   const readableText = () => t('recovery.readable', { lists: n('lists'), items: n('items') });
   const readable = h('p.muted', null, readableText());
-  main.replaceChildren(h('div.page', null, h('section.card.safe-mode', null,
+  // 最上面也是一行空的吸顶栏（dom.js 的 topBar）：这也是一个画面，iOS 26 主屏幕上的 App 才不在状态栏下面画模糊、糊掉标题（styles.css 的 .recovery-screen）
+  main.replaceChildren(topBar(), h('div.page', null, h('section.card.safe-mode', null,
     h('h1', null, t('recovery.title')), h('p', null, t('recovery.intro')),
     ctx.storageIssue()?.code === 'unavailable' ? h('p', null, t('recovery.unavailable')) : null,
     readable,

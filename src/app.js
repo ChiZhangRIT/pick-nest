@@ -96,7 +96,7 @@ import { isObj, own, safeKey, debounce } from './core/util.js';
 import { createSync, platformDevice } from './core/sync.js';
 import { blobStore } from './core/blobStore.js';
 import { t, setLang, getLang, guessLang, LANGS } from './i18n.js';
-import { h, $, icon, toast, sheet, confirmDialog, download, topBar, revealFocused } from './ui/dom.js';
+import { h, $, icon, toast, sheet, confirmDialog, download, topBar, revealOnTab } from './ui/dom.js';
 import { recoveryPanel } from './ui/recovery.js';
 import { syncBadge } from './ui/syncBadge.js';
 import { BUILD } from './version.js';
@@ -294,11 +294,10 @@ document.addEventListener('click', e => {
   confirmLeave().then(ok => { if (ok) navigate(a.getAttribute('href')); });
 }, true);
 window.addEventListener('beforeunload', e => { if (guarded()) { e.preventDefault(); e.returnValue = ''; } });
-// 键盘（iPad、Mac 的 Tab）把焦点给了被吸顶的栏挡住的一行：滚出来（ui/dom.js 的 revealFocused；面板里的不在 .pane 里，不管）
-document.addEventListener('focusin', e => {
-  const pane = e.target && e.target.closest ? e.target.closest('#main > .pane') : null;
-  if (pane) revealFocused(e.target, pane, scroller(pane));
-});
+// 键盘（iPad、Mac 的 Tab）把焦点给了被吸顶的栏挡住的一行：滚出来（ui/dom.js 的 revealOnTab / revealFocused；面板里的不在 .pane 里，不管）。
+// 只管 Tab 挪过去的：重画以后放回焦点（rerender、refresh、页面里的 focus({ preventScroll: true })）不能把用户滚走的页面拉回去。
+// scroller 在下面才定义，所以包一层（到有焦点时早就有了）
+revealOnTab(document, el => (el && el.closest ? el.closest('#main > .pane') : null), pane => scroller(pane));
 
 // ---------- 主题 ----------
 const prefersDark = matchMedia('(prefers-color-scheme: dark)');

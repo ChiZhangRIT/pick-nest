@@ -1,5 +1,5 @@
 // 界面小工具：建元素（文字一律用 textContent，不拼 HTML：清单名、商品名、粘贴的链接都是用户内容）、图标、提示条、面板、确认框、
-// 顶层页面吸顶的第一行（键盘给的焦点被吸顶的栏挡住时滚出来）、推入的页面的顶栏、↑↓ 按完让按钮留在手指下面、在点按里马上换页的链接、复制、下载。
+// 顶层页面吸顶的第一行（键盘 Tab 给的焦点被吸顶的栏挡住时滚出来）、推入的页面的顶栏、↑↓ 按完让按钮留在手指下面、在点按里马上换页的链接、复制、下载。
 import { t } from '../i18n.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -381,7 +381,7 @@ export const backText = (ctx, fallback) => h('span.back-label', null, ctx && typ
 export const topBar = (...kids) => h('div.top-bar', null, h('div.toolbar', null, kids));
 
 /**
- * 用键盘（Tab）把焦点给了被吸顶的栏挡住的东西：往回滚，露到栏下面再留 8px（app.js 在 focusin 里调）。WebKit 给焦点时只看它在不在
+ * 用键盘（Tab）把焦点给了被吸顶的栏挡住的东西：往回滚，露到栏下面再留 8px（只在 Tab 挪的焦点上调，见下面的 revealOnTab）。WebKit 给焦点时只看它在不在
  * 滚动区域里，不管上面盖着的吸顶栏，CSS 的 scroll-margin / scroll-padding 这时也不看（只有 scrollIntoView 看），所以只能自己滚。
  * 挡着它的是这一栏（pane）里排在它前面、position: sticky 的子元素：顶层页面的 .top-bar，推入的页面的 .lp-nav、清单页的快速添加。
  * 手指、鼠标点的不管（点得到就没被挡着；认不出 :focus-visible 的旧浏览器照样管）；焦点就在吸顶的栏里、给的是整栏的不管。
@@ -398,6 +398,28 @@ export function revealFocused(el, pane, scroller) {
   }
   const over = cover - el.getBoundingClientRect().top;
   if (over > 0) scroller.scrollTop = Math.max(0, scroller.scrollTop - over - 8);
+}
+
+/** 按了 Tab 以后多久以内拿到的焦点算 Tab 挪过去的：挪焦点是 keydown 的默认动作，同一下里就到 focusin，留一点余地 */
+const TAB_MOVE_MS = 300;
+/**
+ * 只有键盘 Tab / Shift+Tab 挪过去的焦点才 revealFocused（app.js 装一次）。程序给的焦点不管：用过键盘以后，重画完放回焦点的
+ * focus({ preventScroll: true })（app.js 的 rerender / refresh、页面里的）也算 :focus-visible，那时那一行可能早被用户滚出去了，
+ * 同步拉下来、撤销一重画页面就会跳回去。keydown 用捕获，在页面自己的按键处理之前记下；focusin 在浏览器自己把焦点滚进来之前到，
+ * 这里滚好了浏览器就不再滚。时间用 performance.now()（不会因为改了系统时间倒退）
+ * @param {Document} doc
+ * @param {(el: any) => Element|null} paneOf 焦点在哪一栏（面板里的、不在页面里的给 null）
+ * @param {(pane: Element) => Element|null} scrollerOf 那一栏滚的是哪个（手机上是整页）
+ * @param {() => number} [now] 测试给假的钟
+ */
+export function revealOnTab(doc, paneOf, scrollerOf, now = () => performance.now()) {
+  let tabAt = -Infinity;
+  doc.addEventListener('keydown', e => { if (e.key === 'Tab') tabAt = now(); }, true);
+  doc.addEventListener('focusin', e => {
+    if (now() - tabAt > TAB_MOVE_MS) return;
+    const pane = paneOf(e.target);
+    if (pane) revealFocused(e.target, pane, scrollerOf(pane));
+  });
 }
 
 /**

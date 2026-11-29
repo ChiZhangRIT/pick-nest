@@ -146,6 +146,9 @@ test('真实 App 冷启动：损坏数据进入恢复页、不画清单；别的
     assert.equal(app.state.getState().data.items.i1.name, '完整的测试记录');
     const screen = () => dom.doc.querySelector('.recovery-screen');
     assert.ok(screen());
+    // 恢复页也是一个画面：第一行是空的吸顶栏（iOS 26 主屏幕 App 才不在状态栏下面画模糊、糊掉标题），标题在下面的卡片里
+    assert.deepEqual(screen().children.map(c => c.className || c.getAttribute('class')), ['top-bar', 'page']);
+    assert.equal(screen().children[0].children[0].children.length, 0, '空的一行');
     assert.ok(screen().textContent.includes(t('recovery.readable', { lists: 0, items: 1 })));
     assert.equal(dom.doc.querySelector('#main').children.length, 0, '不画（空的）清单页');
     assert.notEqual(shell.getAttribute('inert'), null);

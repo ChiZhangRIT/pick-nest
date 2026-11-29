@@ -1009,10 +1009,11 @@ body[data-layout="phone"][data-tabs="1"] .plan-day { scroll-margin-bottom: calc(
 .pl-from { color: var(--muted); }
 
 /* ================= 本机数据坏了：恢复页盖在整个 App 上；启动失败的提示 ================= */
-.recovery-screen { position: fixed; inset: 0; z-index: 200; overflow: auto; background: var(--bg); color: var(--ink);
-  padding: max(20px, var(--top-inset)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }   /* 横屏时左右也避开刘海 */
-.recovery-screen .safe-mode { margin-top: 0; }   /* 上面的安全区外面已经留了，卡片自己再留一次就空出一大截 */
-body .recovery-screen .page { max-width: 720px; margin: 0 auto; padding: 0; }   /* 外面已经留了边距和安全区；前面加 body 才盖得过手机布局给 .page 的左右边距 */
+/* 最上面也是一行空的吸顶栏（ui/recovery.js 的 topBar，见「顶层页面」的 .top-bar），卡片和安全模式一样在它下面 8px（.safe-mode）。
+   栏要从这个滚动的容器最上面开始、铺满它的宽，所以容器自己不留上边和左右的边（吸顶的 top: 0 从容器的 padding 里面算；
+   左右留了边，栏就窄一截，滚上去的字从两边露出来）：边距、刘海、底下的横条都放在下面的 .page 上 */
+.recovery-screen { position: fixed; inset: 0; z-index: 200; overflow: auto; background: var(--bg); color: var(--ink); }
+body .recovery-screen .page { padding: 0 max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }   /* 横屏时左右也避开刘海；前面加 body 才盖得过手机布局给 .page 的左边距 */
 .recovery-screen .row { flex-wrap: wrap; gap: 10px; }
 .recovery-screen h1 { font-size: 24px; }
 .boot-error { position: fixed; inset: 0; z-index: 210; display: grid; place-content: center; gap: 16px; padding: 24px; text-align: center; background: var(--bg, Canvas); color: var(--ink, CanvasText); }

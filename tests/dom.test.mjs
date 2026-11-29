@@ -1,7 +1,7 @@
 // ui/dom.js 的确认框和提示条（读屏、键盘）：假 DOM（tests/helpers/dom.mjs），<dialog> 的 showModal / close 在这里补上。全是编的文字
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmDialog, toast, sheet, h, revealFocused } from '../src/ui/dom.js';
+import { confirmDialog, toast, sheet, h, revealFocused, revealOnTab } from '../src/ui/dom.js';
 import { setLang } from '../src/i18n.js';
 import { Element, find, installDom } from './helpers/dom.mjs';
 
@@ -177,5 +177,31 @@ test('键盘（Tab）给的焦点被吸顶的栏挡住：往回滚到栏下面�
     ls.scrollTop = 500;
     revealFocused(item, list, ls);
     assert.equal(ls.scrollTop, 500 - (180 - 120) - 8, '顶栏和快速添加一起挡着');
+  } finally { dom.restore(); }
+});
+
+test('只有刚按了 Tab（Shift+Tab）挪过去的焦点才滚出来：重画以后程序放回焦点（focus({ preventScroll: true })）、别的键、面板里的都不滚', () => {
+  const dom = installDom({ getComputedStyle: el => ({ position: el.sticky ? 'sticky' : 'static' }) });
+  try {
+    // 顶层页面滚下去了：吸顶的栏盖到 44，焦点给的那一行在 -200（早被滚出去了）
+    const box = (tag, top, bottom, sticky = false) => Object.assign(new Element(tag), { sticky, getBoundingClientRect: () => ({ top, bottom }), matches: q => q === ':focus-visible' });
+    const pane = new Element('section'), bar = box('div', 0, 44, true), page = box('div', -300, 2000), row = box('button', -200, -156), sheetBtn = box('button', -200, -156);
+    page.append(row); pane.append(bar, page);
+    const sc = { scrollTop: 546 };
+    let clock = 1000;
+    revealOnTab(dom.doc, el => (el === row ? pane : null), p => (p === pane ? sc : null), () => clock);
+    const key = (k) => { for (const fn of dom.doc.events.keydown) fn({ key: k, target: dom.doc.body }); };
+    const focusin = (el) => { for (const fn of dom.doc.events.focusin) fn({ target: el }); };
+    focusin(row);
+    assert.equal(sc.scrollTop, 546, '没按 Tab：程序放回的焦点（同步拉下来、撤销以后重画）不把滚走的页面拉回去');
+    key('ArrowDown'); focusin(row);
+    assert.equal(sc.scrollTop, 546, '别的键不算');
+    key('Tab'); clock += 5; focusin(row);
+    assert.equal(sc.scrollTop, 546 - (44 + 200) - 8, 'Tab 挪过去的：露到栏下面再留 8px');
+    sc.scrollTop = 546;
+    clock += 400; focusin(row);
+    assert.equal(sc.scrollTop, 546, '按完 Tab 隔了一阵子再给的焦点不算');
+    key('Tab'); focusin(sheetBtn);
+    assert.equal(sc.scrollTop, 546, '不在页面的一栏里（面板里）的不管');
   } finally { dom.restore(); }
 });
