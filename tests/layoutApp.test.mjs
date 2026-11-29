@@ -184,22 +184,22 @@ test('换布局、双栏、搜索、旧的购物模式地址、屏幕常亮：�
   } finally { dom.restore(); }
 });
 
-test('主屏幕 App 里顶上让开状态栏下面模糊的那一截：只在 boot.js 写了 data-standalone 时（iPhone、iPad 主屏幕上的 App）有 --top-clear（32px，不看安全区是不是 0；iPhone 横屏不让）；顶上的东西一律用 --top-inset', async () => {
+test('主屏幕 App 里顶上让开状态栏下面模糊的那一截：只在 boot.js 写了 data-standalone 时（iPhone、iPad 主屏幕上的 App）有 --top-clear（24px，不看安全区是不是 0；iPhone 横屏不让）；顶上的东西一律用 --top-inset', async () => {
   const fs = await import('node:fs');
   const raw = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
   const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
   const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   /** 这个选择器所有规则的内容连在一起（媒体查询里缩进的也算） */
   const rule = (sel) => { const m = [...css.matchAll(new RegExp(`(?:^|\\n)\\s*${esc(sel)}\\s*\\{([^}]*)\\}`, 'g'))]; assert.ok(m.length, sel); return m.map(x => x[1]).join('\n'); };
-  // 平时（Safari 标签页、Mac 程序坞上的 App）是 0；iPhone、iPad 主屏幕上的 App 里是 32px
+  // 平时（Safari 标签页、Mac 程序坞上的 App）是 0；iPhone、iPad 主屏幕上的 App 里是 24px（刚好在模糊下面：32px 用户看让得太多）
   const root = rule(':root');
   assert.match(root, /--safe-top: env\(safe-area-inset-top, 0px\);/);
   assert.match(root, /--top-clear: 0px;/);
   assert.match(root, /--top-inset: calc\(var\(--safe-top\) \+ var\(--top-clear\)\);/);
   // 不能再乘安全区：状态栏样式是 default 时网页可能从状态栏下面开始、安全区是 0，模糊照样在（以前这样一直没让开）
-  assert.match(css, /(?:^|\n):root\[data-standalone\] \{ --top-clear: 32px; \}/, '装好的 App 里不看安全区，一律 32px');
+  assert.match(css, /(?:^|\n):root\[data-standalone\] \{ --top-clear: 24px; \}/, '装好的 App 里不看安全区，一律 24px');
   assert.match(css, /@media \(orientation: landscape\) and \(max-height: 500px\) \{\s*:root\[data-standalone\] \{ --top-clear: 0px; \}\s*\}/, 'iPhone 横屏没有状态栏，不让');
-  assert.ok(css.indexOf(':root[data-standalone] { --top-clear: 32px; }') < css.indexOf('@media (orientation: landscape) and (max-height: 500px)'), '横屏的 0 一样具体，要写在后面才盖得过');
+  assert.ok(css.indexOf(':root[data-standalone] { --top-clear: 24px; }') < css.indexOf('@media (orientation: landscape) and (max-height: 500px)'), '横屏的 0 一样具体，要写在后面才盖得过');
   assert.doesNotMatch(css, /--top-clear:[^;]*safe-top/, '让开的那一截不跟着安全区');
   assert.equal((css.match(/--top-clear:/g) || []).length, 3, '别处不改 --top-clear');
   // env(safe-area-inset-top) 只在 --safe-top 的定义里出现：别的地方都经过 --top-inset，新加的顶栏不会忘了让开
