@@ -32,7 +32,7 @@
   --tint-rose-bg: #f8e4e8; --tint-rose-fg: #ad3656;    --tint-amber-bg: #f7ebcf; --tint-amber-fg: #94600a;
   --tint-clay-bg: #f6e4da; --tint-clay-fg: #ac4f27;    --tint-graphite-bg: #e9eae6; --tint-graphite-fg: #4b524c;
   --radius: 12px; --radius-btn: 10px;
-  /* 顶上让开多少：--safe-top 是状态栏 / 刘海（安全区），--top-clear 是装到主屏幕的 App 里状态栏下面再空出的一截（见下面 display-mode: standalone），
+  /* 顶上让开多少：--safe-top 是状态栏 / 刘海（安全区），--top-clear 是装到主屏幕的 App 里状态栏下面再空出的一截（见下面 :root[data-standalone]，boot.js 写的），
      --top-inset 是两个加起来。页面、顶栏、侧栏、面板、滚动定位一律用 --top-inset，不要再直接写 env(safe-area-inset-top) */
   --safe-top: env(safe-area-inset-top, 0px); --top-clear: 0px; --top-inset: calc(var(--safe-top) + var(--top-clear));
   --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "PingFang TC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "Segoe UI", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
@@ -59,13 +59,13 @@
 /* 装到主屏幕的 App（iOS 26）：系统在状态栏下面画一条渐变的模糊，盖到安全区下面大约 34pt（截图：1179×2556 @3x = 393×852 pt，
    安全区 59 pt；第一行「编辑」「＋ 新增清单」的字在 73–89 pt、中心 81 pt，糊了；到 ~93 pt 底色才完全回到原样；大标题在 108–138 pt，清楚）。
    第一行往下让 32px：字到 105–121 pt，离模糊的下沿（~93 pt）留 10 pt 余量（24px 时只差 4 pt，设备、系统版本一变就可能又糊了）。
-   只在有状态栏挡着的时候让（安全区是 0 的横屏、Mac 上装的 App 窗口不让：乘 1000 再和 32px 取小，安全区只要不是 0 就是 32px）；
-   Safari 标签页里不让。认「装好的 App」两样都看：CSS 的 display-mode（程序坞上的 App），和 boot.js 按 navigator.standalone
-   （iPhone、iPad 主屏幕上的 App；有的 iOS 版本 display-mode 认不出来）写在 <html> 上的 data-standalone */
-@media (display-mode: standalone) {
-  :root { --top-clear: min(32px, var(--safe-top) * 1000); }
+   只看 boot.js 写在 <html> 上的 data-standalone（iPhone、iPad 主屏幕上的 App；Safari 标签页、Mac 程序坞上的 App 没有）。
+   不要再拿安全区是不是 0 来判断：以前乘 1000 再和 32px 取小，2026-11-29 的截图上字还在 73–89 pt，一直没让开——
+   状态栏样式是 default，网页可能从状态栏下面才开始（安全区是 0），模糊照样盖在网页最上面。iPhone 横屏没有状态栏，不让 */
+:root[data-standalone] { --top-clear: 32px; }
+@media (orientation: landscape) and (max-height: 500px) {
+  :root[data-standalone] { --top-clear: 0px; }
 }
-:root[data-standalone] { --top-clear: min(32px, var(--safe-top) * 1000); }
 
 /* ---------- 基础 ---------- */
 * { box-sizing: border-box; }
