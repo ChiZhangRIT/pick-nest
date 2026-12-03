@@ -10,9 +10,11 @@
 // 第 15 步：没填的按食材估算（core/estimate.js）：「每人份约 520 千卡 · …（估算，2 样没算进去）」，点了打开估算的明细（ui/estimateSheet.js：
 //   每样多少克、没算进去的、指定成… / 自己填、用手动的）；面板开着时数据变了（撤销、同步）跟着重画。手动填了的以手动的为准，不显示估算。
 //   没写几人份的估算的是一整道菜：标题写「营养（整道菜）」，不写「每人份营养」。
+// 第 20 步：食材的先后照 core/recipes.js 的 orderedIngredients（没手动排过的按现在的分类：在清单上、「设置 → 食材」里把「藕」改成蔬果，这里马上重排）；
+//   每一样的名字是按钮（读屏念「「藕」的设置」），点了打开这一样的面板（ui/ingredientSheet.js）；面板开着时数据变了跟着重画。
 import { h, icon, backText } from '../ui/dom.js';
 import { t } from '../i18n.js';
-import { liveRecipe, recipeName, deleteRecipe, recipeTagLabels } from '../core/recipes.js';
+import { liveRecipe, recipeName, deleteRecipe, recipeTagLabels, orderedIngredients } from '../core/recipes.js';
 import { isStaple } from '../core/memory.js';
 import { qtyLabel } from '../core/parse.js';
 import { cleanUrl } from '../core/items.js';
@@ -25,6 +27,7 @@ import { nutritionLine, nowrapParts } from '../ui/logSheet.js';
 import { hasNutrition } from '../core/foods.js';
 import { estimateRecipe } from '../core/estimate.js';
 import { estimateSheet, estimateText } from '../ui/estimateSheet.js';
+import { ingredientSheet } from '../ui/ingredientSheet.js';
 
 export function render(main, params, ctx) {
   const id = params.id;
@@ -44,7 +47,11 @@ export function render(main, params, ctx) {
   const photos = photoPool(ctx, main);
   /** @type {{ refresh: () => void, isOpen: () => boolean } | null} 开着的估算明细 */
   let estSheet = null;
-
+  /** @type {{ refresh: () => void, isOpen: () => boolean } | null} 开着的一样食材的面板 */
+  let ingSheet = null;
+  // 一样食材的面板关上时：改了分类这一页整个重画过、那一样还可能挪了位置，浏览器要还焦点的那个按钮已经不在了（落到 <body>）。
+  // 按 data-fid 找新的那一个（滚到看得见）
+  const refocus = (fid) => { const el = main.querySelector(`[data-fid="${fid}"]`); if (el && document.activeElement !== el) el.focus(); };
   // 标签（第 11 步）：菜系在前、风格在后，读屏先念「标签」
   function tagsOf(r) {
     const all = recipeTagLabels(r, t);            // 预设存的是键，按界面语言写出来
@@ -65,7 +72,7 @@ export function render(main, params, ctx) {
   function draw() {
     const r = rec();
     const url = r.source ? cleanUrl(r.source) : '';
-    const ings = r.ings.filter(g => g.name.trim());
+    const ings = orderedIngredients(ctx.state, r).filter(g => g.name.trim());
     const text = (cls, s) => h('div.card.rcp-prose' + cls, null, s);
     // 没写做法、备注的那两块是 null：replaceChildren 会把 null 写成字「null」（只有 h() 跳过 null），先 filter 掉
     content.replaceChildren(...[
@@ -86,7 +93,9 @@ export function render(main, params, ctx) {
         h('h2.group-h', null, t('rcp.ings')),
         ings.length ? h('ul.group.rcp-ings', null, ings.map(g => h('li.group-row.rcp-ing', null,
           h('span.rcp-ing-text', null,
-            h('span.rcp-ing-name', null, g.name,
+            h('span.rcp-ing-name', null,
+              h('button.rcp-ing-btn', { type: 'button', 'aria-haspopup': 'dialog', 'aria-label': t('ing.open', { name: g.name.trim() }), dataset: { fid: 'rcp-ing-' + g.key },
+                onclick: () => { ingSheet = ingredientSheet(ctx, g.name, { onClose: () => refocus('rcp-ing-' + g.key) }); } }, g.name),
               g.optional ? h('span.tag', null, t('rcp.optional')) : null,
               isStaple(ctx.state, g.name) ? h('span.tag.rcp-staple', null, t('rcp.staple')) : null),
             g.note ? h('span.rcp-ing-note', null, g.note) : null),
@@ -120,6 +129,7 @@ export function render(main, params, ctx) {
       const el = fid ? main.querySelector(`[data-fid="${fid}"]`) : null;
       if (el) el.focus({ preventScroll: true });
       if (estSheet && estSheet.isOpen()) estSheet.refresh();
+      if (ingSheet && ingSheet.isOpen()) ingSheet.refresh();
     },
     cleanup: () => photos.revoke(),
   };

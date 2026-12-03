@@ -198,8 +198,9 @@ test('planLines：按各道菜的人数换算，同名同单位合成一行写�
   assert.deepEqual(dishes.map(e => e.id), [a, b, c, gone]);
   assert.deepEqual(skipped.map(e => e.title), ['出去吃']);
   const row = (name) => lines.find(l => l.name === name);
+  // 每道菜里的先后照 orderedIngredients（第 20 步：没手动排过的按现在的分类，香菜在生抽前面）
   assert.deepEqual(lines.map(l => [l.name, l.qty, l.unit, l.checked]), [
-    ['五花肉', 850, 'g', true], ['洋葱', 2.5, '个', true], ['生抽', 3, '勺', false], ['香菜', null, '', false],
+    ['五花肉', 850, 'g', true], ['洋葱', 2.5, '个', true], ['香菜', null, '', false], ['生抽', 3, '勺', false],
     ['咖喱块', 0.5, '盒', true], ['盐', null, '', true], ['番茄', 4, '个', true], ['鸡蛋', 6, '个', true]]);
   assert.deepEqual(row('五花肉').sources.map(x => [x.entryId, x.title, x.qty, x.state]), [[a, '红烧肉', 750, 'new'], [b, '咖喱', 100, 'new']]);
   assert.deepEqual([row('生抽').staple, row('香菜').optional], [true, true]);

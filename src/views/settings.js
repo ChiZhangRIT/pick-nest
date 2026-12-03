@@ -1,5 +1,6 @@
 // 设置（#/settings），从上到下和 Babble 一样：语言（没有组名）、同步（「多设备同步」，右边是同步状态的小标签，进 #/settings/sync，views/sync.js）、
-// 商店和分类（进 #/settings/stores、#/settings/categories，页面在 views/manage.js）、饮食（「饮食目标」进 #/settings/goals，views/goals.js；下面写着设了多少）、
+// 商店、分类和食材（进 #/settings/stores、#/settings/categories，页面在 views/manage.js；「食材」进 #/settings/ingredients，views/ingredients.js，
+// 第 20 步；下面写着收录了几样、几样还没分类）、饮食（「饮食目标」进 #/settings/goals，views/goals.js；下面写着设了多少）、
 // AI 导入（「AI 导入食谱」进 #/settings/ai，views/aiSettings.js；下面写着用的型号，没填 key 时说一句）、外观、数据（「备份与恢复」进 #/settings/data，views/data.js；
 // 「最近删除」进 #/deleted，后面是几项）、关于（版本号；新版本下载好了也在这里说）。每组下面一句：同步说仓库 / 没开时说是什么，数据说上次备份是几天前。
 // 语言、外观是本机设置（picknest.local），改了不通知订阅者：外观换完就地更新这一组按钮（不换掉按钮，焦点和读屏的位置不丢），
@@ -14,6 +15,8 @@ import { syncPage } from './sync.js';
 import { dataPage, backupReminder } from './data.js';
 import { goalsPage } from './goals.js';
 import { aiPage } from './aiSettings.js';
+import { ingredientsPage } from './ingredients.js';
+import { ingredientSummary } from '../core/ingredients.js';
 import { aiSettings } from '../core/aiImport.js';
 import { goalsOf } from '../core/log.js';
 import { macroText, nowrapParts } from '../ui/logSheet.js';
@@ -41,6 +44,7 @@ export function render(main, params, ctx) {
   if (params.sub === 'data') return dataPage(main, params, ctx);
   if (params.sub === 'goals') return goalsPage(main, params, ctx);
   if (params.sub === 'ai') return aiPage(main, params, ctx);
+  if (params.sub === 'ingredients') return ingredientsPage(main, params, ctx);
   const page = h('div.page.set');
   const updateLine = h('p.small.set-update', { role: 'status' }, t('set.updateReady'));
   const langRow = LANG_ROW[ctx.lang()] || LANG_ROW['zh-Hans'];
@@ -63,6 +67,7 @@ export function render(main, params, ctx) {
   const backupFoot = h('div.group-foot');
   const deletedN = h('span.set-count');
   const goalsFoot = h('div.group-foot');
+  const ingFoot = h('div.group-foot');
   function paintSync() {
     const st = ctx.sync ? ctx.sync.status() : { on: false };
     syncFoot.textContent = st.on ? (st.repo ? t('set.syncRepo', { repo: st.repo }) : '') : t('set.syncOffFoot');
@@ -78,6 +83,10 @@ export function render(main, params, ctx) {
     const g = goalsOf(ctx.state);
     const line = [g.kcal != null ? t('log.goalsFoot', { n: g.kcal }) : null, macroText(g) || null].filter(Boolean).join(' · ');
     if (line) goalsFoot.replaceChildren(...nowrapParts(line)); else goalsFoot.textContent = t('log.goalsNone');
+    // 食材（第 20 步）：收录了几样、几样还没分类（一眼知道要不要去补）；一样也没有就不写
+    const ing = ingredientSummary(ctx.state);
+    ingFoot.textContent = ing.n ? t('ing.summary', { n: ing.n }) + (ing.uncategorized ? t('ing.summaryUncat', { n: ing.uncategorized }) : '') : '';
+    ingFoot.hidden = !ing.n;
   }
 
   page.append(
@@ -89,7 +98,8 @@ export function render(main, params, ctx) {
     sec('manage', t('set.manageH'), [
       go('/settings/stores', t('set.stores')),
       go('/settings/categories', t('set.categories')),
-    ]),
+      go('/settings/ingredients', t('ing.title')),
+    ], ingFoot),
     sec('food', t('log.goalsH'), [go('/settings/goals', t('log.goals'))], goalsFoot),
     // AI 导入：key 是本机设置，这一句在这一页画的时候定（从设置 → AI 导入回来时整页重新画）
     sec('ai', t('ai.title'), [go('/settings/ai', t('ai.setRow'))], h('div.group-foot', null, aiFoot(ctx.local))),

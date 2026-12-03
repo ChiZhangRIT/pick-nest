@@ -531,8 +531,8 @@ body[data-layout="phone"][data-tabs="1"] #toast { bottom: calc(68px + env(safe-a
 /* 开关的样子照 iOS（51 × 31，开着是主色）；整行是一个 role="switch" 的按钮，这个只是画出来的 */
 .awake-switch { flex: none; position: relative; width: 51px; height: 31px; border-radius: 16px; background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); transition: background .2s; }
 .awake-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .2s; }
-.awake-row[aria-checked="true"] .awake-switch { background: var(--accent); box-shadow: none; }
-.awake-row[aria-checked="true"] .awake-switch::after { transform: translateX(20px); }
+.awake-row[aria-checked="true"] .awake-switch, .ing-switch[aria-checked="true"] .awake-switch { background: var(--accent); box-shadow: none; }
+.awake-row[aria-checked="true"] .awake-switch::after, .ing-switch[aria-checked="true"] .awake-switch::after { transform: translateX(20px); }
 @media (prefers-reduced-motion: reduce) { .awake-switch, .awake-switch::after { transition: none; } }
 
 /* ================= 搜索（#/search）：搜索框借快速添加的样子（.add-bar 吸顶），结果按清单分组 ================= */
@@ -1137,6 +1137,17 @@ body .recovery-screen .page { padding: 0 max(16px, env(safe-area-inset-right)) m
 .est-line + .est-line::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--line); }
 .est-line-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .est-name { font-size: 16px; overflow-wrap: anywhere; }
+/* 名字点了打开这一样食材的面板（第 20 步）：看着还是名字，下面一条淡的虚线看得出能点。
+   按钮只有字那么大（「蒜」16 × 23）：点的地方靠 ::after 撑大。食谱页那一行里没有别的能点的，撑满整行（数量也能点）；
+   估算明细那一行下面还有「指定成…」「自己填」，只往四周撑到至少 44 × 44，那几个按钮（.est-acts 是定位的、在后面）盖在它上面 */
+.est-name-btn, .rcp-ing-btn { min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left;
+  text-decoration: underline dotted var(--faint); text-decoration-thickness: 1.5px; text-underline-offset: 4px; overflow-wrap: anywhere; cursor: pointer; }
+.est-name-btn:hover, .rcp-ing-btn:hover, .rcp-ing:has(.rcp-ing-btn:hover) .rcp-ing-btn { color: var(--accent-text); }
+.rcp-ing-btn::after { content: ""; position: absolute; inset: 0; }
+.rcp-ing:has(.rcp-ing-btn:active) { background: var(--fill); }
+.est-name-btn { position: relative; }
+.est-name-btn::after { content: ""; position: absolute; inset: -10px -14px; }
+.est-line .est-acts { position: relative; }
 .est-qty { color: var(--ink-2); font-size: 14.5px; font-variant-numeric: tabular-nums; }
 .est-kcal { margin-left: auto; color: var(--ink-2); font-size: 14.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .est-why { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
@@ -1228,3 +1239,40 @@ body .recovery-screen .page { padding: 0 max(16px, env(safe-area-inset-right)) m
 .ai-pick-help { margin: 0 2px 10px; }
 .ai-pick-row { justify-content: space-between; font-size: 16px; }
 .ai-pick-id { min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; }
+
+/* ================= 设置 → 食材（#/settings/ingredients，第 20 步）、一样食材的面板（ui/ingredientSheet.js） ================= */
+.ings { margin-top: 4px; }
+/* 借「食谱」页的搜索框；那边左右 -4px 是对着那一页 20px 的边距，这一页的卡片和搜索框一样宽 */
+.ing-search { margin: 12px 0 2px; }
+.ing-grp { margin-top: 20px; }
+.ing-grp > .group-h { margin-top: 0; }
+.ing-row .manage-name { min-height: 56px; padding-top: 8px; padding-bottom: 8px; }
+.ing-open > .ing-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow: visible; white-space: normal; }
+/* 名字一整行宽，长的折成两行再省略（同一个牌子的几样只看第一行分不出来）；小标签在下面营养那一行 */
+.ing-name { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.ing-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; min-width: 0; }
+.ing-meta { color: var(--ink-2); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.ing-meta.ing-nonut { color: var(--muted); }
+.ing-sub .store-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ing-empty { margin-top: 20px; }
+.ing-help { margin-top: 18px; }
+.ing-sheet .f-row, .ing-sheet .ing-sec, .ing-sheet .ing-staple { margin-top: 18px; }
+.ing-head { margin: -4px 0 0; }
+.ing-head .f-help { margin-top: 0; }
+.ing-head .f-help + .f-help { margin-top: 4px; }
+.ing-sec .group-h { margin: 0 2px 6px; }
+.ing-sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+/* 「改」只有一个字：最少 44 × 44 才好点（和上面两个字的字按钮一样）；组名那一行不跟着变高 */
+.ing-sec-head .link-btn { min-width: 44px; min-height: 44px; margin: -10px 0; padding: 4px 2px; font-size: 14px; text-align: right; }
+.ing-src { margin: 0 2px; line-height: 1.55; font-variant-numeric: tabular-nums; }
+.ing-sec .est-acts { margin-top: 4px; }
+.ing-switch { width: 100%; min-height: 62px; gap: 14px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; }
+.ing-switch-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ing-switch-t { font-size: 17px; }
+.ing-switch-hint { font-size: 13px; line-height: 1.4; color: var(--muted); }
+.ing-foot { margin-top: 26px; }
+.ing-wt .f-row + .f-row { margin-top: 14px; }
+.ing-wt-add { margin-top: 16px; }
+.ing-wt-new { display: flex; gap: 8px; }
+.ing-wt-new .ing-wt-unit { flex: 1.2; min-width: 0; }
+.ing-wt-new .nut-in { flex: 1; min-width: 0; }

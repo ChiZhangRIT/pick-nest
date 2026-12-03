@@ -16,6 +16,7 @@ import { own, isObj, str } from './util.js';
 import { readQty } from './parse.js';
 import { findFood, foodById, gramsFor, nameHead, unitKey, normUnit, GENERIC_UNITS } from './nutrition.js';
 import { foodId, liveFood, hasNutrition, KCAL_MAX, GRAM_MAX } from './foods.js';
+import { canonicalKey, canonicalName } from './memory.js';
 
 /** @typedef {import('./store.js').State} State */
 /** @typedef {import('./store.js').Food} Food */
@@ -46,12 +47,16 @@ import { foodId, liveFood, hasNutrition, KCAL_MAX, GRAM_MAX } from './foods.js';
  * perServing / total：千卡整数、克一位小数，算进去的里面一样也没有这一项的是 null；只有 0（水、盐）、又有算进去的一样没有这一项的也是 null（不知道，不是 0）
  */
 
-/** 食材自己的说法：这个名字（只看逗号、括号前面那段，和 findFood 一样）的 foods 里 kind 'ingredient'、没删除的那一条；没有 → null @param {State} state @param {unknown} name */
+/**
+ * 食材自己的说法：foods 里 kind 'ingredient'、没删除的那一条——这一样食材 canonical 的（第 20 步的食材的键：逗号、括号前面那段，和 findFood 一样；
+ * 第 21 步走别名）→ 写的名字的那段、整个名字的（以前记的）；没有 → null
+ * @param {State} state @param {unknown} name
+ */
 export function ingredientFood(state, name) {
   const full = str(name).trim(), head = nameHead(full);
-  for (const n of head === full ? [full] : [head, full]) {
-    if (!normName(n)) continue;
-    const f = liveFood(state, foodId(n));
+  const ids = [...new Set([canonicalKey(state, full), head, full].filter(n => normName(n)).map(n => foodId(n)))];
+  for (const id of ids) {
+    const f = liveFood(state, id);
     if (f && f.kind === 'ingredient') return f;
   }
   return null;
@@ -66,7 +71,9 @@ export function ingredientFood(state, name) {
 export function resolveIngredient(state, name) {
   const mine = ingredientFood(state, name);
   const ref = mine && mine.ref ? foodById(mine.ref) : null;
-  const auto = findFood(name);
+  // 自动认的先按 canonical 的名字，认不出再按写的名字（第 21 步：「藕」是「莲藕」的别名时按「莲藕」认）
+  const cn = canonicalName(state, name);
+  const auto = (cn !== str(name).trim() ? findFood(cn) : null) || findFood(name);
   // 指定的那一样（以后的版本表里没有了）找不到：照自动认的算，不当成认不出
   const food = ref || auto;
   const ownPer = !!mine && hasNutrition(mine.per);
@@ -267,6 +274,8 @@ export function ingredientRecord(state, name, input, now = Date.now()) {
   rec.name = key;
   if (ref !== undefined) { rec.ref = ref; rec.per = normalizeNutrition(null); }
   if (v.per !== undefined) rec.per = v.per;
+  // 又说了营养（指定成的、填了至少一样）：不再是「用回自动认的」（clearIngredientNutrition 的 auto），合并时照常补
+  if (ref !== undefined || (v.per !== undefined && hasNutrition(v.per))) delete rec.auto;
   if (v.grams !== undefined) { if (v.grams == null) delete rec.grams[u]; else rec.grams[u] = v.grams; }
   if (!hasNutrition(rec.per) && !(rec.ref && foodById(rec.ref)) && !findFood(key) && !findFood(name)) return { ok: false, errors: { kcal: 'est.err.needPer' } };
   return { ok: true, rec };
@@ -282,6 +291,21 @@ export function clearIngredientFood(state, name, now = Date.now()) {
   if (!f) return null;
   state.data.foods[f.id] = /** @type {Food} */ (deletedRecord(f, now));
   return f;
+}
+
+/**
+ * 只把营养用回自动认的（「设置 → 食材」的面板：一个多重在那里另有一块，不跟着清掉）：自己填的每 100 g、指定成的都去掉；
+ * 还有自己填的一个多重、表里也认得这一样 → 留着这一条（只剩 grams，营养照自动认的算），记上 auto: true；不然和 clearIngredientFood 一样整条软删除
+ * （表里认不出、又没有自己的营养，一个多重也用不上）。为什么要 auto：留着的这一条营养是空的，合并时较新那条空着的营养会从另一台设备
+ * 从头建的那条补（store.js 的 blend），用户刚撤掉的每 100 g、指定又回来了——删掉的那条不被补，这一条靠 auto 也不被补。没有 → null
+ * @param {State} state @param {unknown} name @param {number} [now]
+ */
+export function clearIngredientNutrition(state, name, now = Date.now()) {
+  const f = ingredientFood(state, name);
+  if (!f) return null;
+  const grams = isObj(f.grams) && Object.keys(f.grams).length > 0;
+  if (!grams || !(findFood(f.name) || findFood(name))) return clearIngredientFood(state, name, now);
+  return /** @type {Food} */ (writeRecord(state, 'foods', { ...structuredClone(f), per: normalizeNutrition(null), ref: null, auto: true }, now));
 }
 
 /**

@@ -42,10 +42,12 @@ import { STRINGS as RECIPE_STRINGS } from '../strings/recipes.js';
 /** @typedef {Base & { sys: string | null, name: string, kind: ListKind | null, order: number }} Category 分类 */
 /**
  * @typedef {Base & { name: string, kind: ListKind, categoryId: string | null, categorySet?: true, unit: string, qty: number | null,
- *   stores: Record<string, { n: number, at: number }>, uses: number, lastAt: number }} Memory
+ *   stores: Record<string, { n: number, at: number }>, uses: number, lastAt: number, staple?: true, storeId?: string }} Memory
  * 买过的东西（跨清单的习惯），每个 normName 一条，id = 'm_' + hash64(normName)。
  * categorySet：用户在编辑面板里选过分类（包括「未分类」）；没选过的记录上没有这个键。
- * staple：常备品（盐、油、生抽……，加食谱的食材时默认不勾）；不是的记录上没有这个键
+ * staple：常备品（盐、油、生抽……，加食谱的食材时默认不勾）；不是的记录上没有这个键。
+ * storeId：自己指定的常去的商店（第 20 步，「设置 → 食材」里选的）；没指定的记录上没有这个键。
+ * 第 20 步起一样食材的分类、常备品、指定的商店、买过的次数记在它的食材的键（名字逗号、括号前面那段）那一条上，见 memory.js
  */
 /**
  * @typedef {{ key: string, name: string, qty: number | null, unit: string, note: string, optional: boolean }} Ingredient
@@ -72,10 +74,11 @@ import { STRINGS as RECIPE_STRINGS } from '../strings/recipes.js';
  */
 /**
  * @typedef {Base & { name: string, kind: 'food' | 'ingredient', per: Nutrition, perUnit: 'serving' | '100g', grams: Record<string, number>,
- *   ref: string | null, serving: string, estimated: boolean, uses: number, lastAt: number }} Food
+ *   ref: string | null, serving: string, estimated: boolean, uses: number, lastAt: number, auto?: true }} Food
  * 常吃的和自己填的营养（第三版），每个 normName 一条，id = 'f_' + hash64(normName)（core/foods.js 的 foodId）。
  * kind 'food'：记饮食时手动写过的（per 是每份）；'ingredient'：食材的营养（第 15 步，per 是每 100 g）。
- * serving、estimated（第 18 步，只有 kind 'food' 用）：记住的一份是多少（给人看的字）、记住的每份是不是估算的（营养表的、AI 的，没改过）
+ * serving、estimated（第 18 步，只有 kind 'food' 用）：记住的一份是多少（给人看的字）、记住的每份是不是估算的（营养表的、AI 的，没改过）。
+ * auto（第 20 步，只有 kind 'ingredient'）：营养用回了自动认的、只留着一个多重（合并时不从别的补营养、ref）；不是的记录上没有这个键
  */
 /**
  * @typedef {Base & { date: string, meal: Meal, title: string, servings: number, kcal: number | null, protein: number | null, carbs: number | null, fat: number | null,
@@ -263,6 +266,7 @@ export function normalizeMemory(rec, id = rec && rec.id) {
   r.categoryId = idOrNull(r.categoryId);
   if (r.categorySet !== true) delete r.categorySet;     // 只在选过时才有：没选过的记录不用每条都多一个 false
   if (r.staple !== true) delete r.staple;               // 常备品也一样：只有标过的才有
+  if (typeof r.storeId !== 'string' || !safeKey(r.storeId)) delete r.storeId;   // 自己指定的商店（第 20 步）：指定了才有
   r.unit = str(r.unit);
   r.qty = numOrNull(r.qty);
   /** @type {Record<string, any>} */
@@ -457,6 +461,8 @@ export function normalizeFood(rec, id = rec && rec.id) {
   if (isObj(r.grams)) for (const [u, g] of Object.entries(r.grams)) { const n = numOrNull(g); if (u && !DANGER.has(u) && n != null && n > 0) grams[u] = Math.round(n * 10) / 10; }
   r.grams = grams;
   r.ref = typeof r.ref === 'string' && r.ref ? r.ref : null;
+  // 第 20 步：食材的营养「用回自动认的」了、留着一个多重（estimate.js 的 clearIngredientNutrition）：只有 true 算，不是的记录上没有这个键
+  if (r.auto !== true) delete r.auto;
   // 第 18 步：一份是多少（用户、营养表、AI 写的字，原样留着）、记住的每份是不是估算的
   r.serving = typeof r.serving === 'string' ? r.serving : '';
   r.estimated = r.estimated === true;
@@ -613,10 +619,12 @@ function blend(c, w, o) {
     // 例外（第 15 步）：较新那条是食材「指定成表里的哪一样」（kind 'ingredient'、有 ref）时不补每 100 g：指定的时候就清掉了自己填的数，
     // 补回来就又成了按自己填的算（估算里自己填的比指定的优先），后来的「指定成」白做了。
     // 两条里有一条是删掉的（食材「用回自动认的」）：营养、单位重量、ref 都不从它补，也不往删掉的上面补——删掉的是用户撤掉的说法，
-    // 补进另一台设备从头建的那条，指定的、自己填的就又回来了（同一台设备删了再存用的是同一个 createdAt，见 estimate.js 的 ingredientRecord）
+    // 补进另一台设备从头建的那条，指定的、自己填的就又回来了（同一台设备删了再存用的是同一个 createdAt，见 estimate.js 的 ingredientRecord）。
+    // 第 20 步：较新那条是「设置 → 食材」里只把营养用回自动认的、留着一个多重的（auto）：一样是撤掉的说法，营养、ref 不补（一个多重照常两边都留）
     const out = { ...w, uses: Math.max(w.uses || 0, o.uses || 0), lastAt: Math.max(w.lastAt || 0, o.lastAt || 0) };
     if (w.deleted || o.deleted) return out;
-    if (w.kind === o.kind && w.perUnit === o.perUnit && isObj(o.per) && !(w.kind === 'ingredient' && !blank(w.ref))) {
+    const cleared = w.kind === 'ingredient' && w.auto === true;
+    if (w.kind === o.kind && w.perUnit === o.perUnit && isObj(o.per) && !(w.kind === 'ingredient' && !blank(w.ref)) && !cleared) {
       const per = { ...(isObj(w.per) ? w.per : {}) };
       // 第 18 步：一份是多少、是不是估算的说的是每份的那几个数。较新那条一个数也没有、数都是从另一条补来的：这两样也用另一条的
       // （不然补来的「约 95 千卡」配上较新那条的「没说一份多少」「不是估算的」）；较新那条自己有数，说明的就是它自己的数，照它的
@@ -626,9 +634,12 @@ function blend(c, w, o) {
       if (w.kind === 'food' && !own && NUTRIENTS.some(k => o.per[k] != null)) { out.serving = typeof o.serving === 'string' ? o.serving : ''; out.estimated = o.estimated === true; }
     }
     out.grams = { ...(isObj(o.grams) ? copySafe(o.grams) : {}), ...(isObj(w.grams) ? w.grams : {}) };
-    if (blank(out.ref) && !blank(o.ref)) out.ref = o.ref;
+    if (blank(out.ref) && !blank(o.ref) && !cleared) out.ref = o.ref;
     return out;
   }
+  // memory。两条里有一条是删掉的（第 20 步「设置 → 食材」里忘掉的）：只取大的次数、最近一次，别的都不补，也不往删掉的那条上补——
+  // 删掉的是用户忘掉的设置，补进另一台设备从头建的那条，分类、常备品、常去的商店就又回来了（和 foods 一样）
+  if (w.deleted || o.deleted) return { ...w, uses: Math.max(w.uses || 0, o.uses || 0), lastAt: Math.max(w.lastAt || 0, o.lastAt || 0) };
   const ws = isObj(w.stores) ? w.stores : {}, os = isObj(o.stores) ? o.stores : {};
   /** @type {Record<string, any>} */
   const stores = { ...ws };
@@ -641,6 +652,8 @@ function blend(c, w, o) {
   if (w.categorySet !== true && o.categorySet === true) { out.categoryId = o.categoryId; out.categorySet = true; }
   // 常备品和选过的分类一样：较新的那条是从头建的（没标过），另一条标过就留着
   if (w.staple !== true && o.staple === true) out.staple = true;
+  // 自己指定的常去的商店（第 20 步）也一样：较新的那条没指定，另一条指定了就用它的
+  if (blank(w.storeId) && !blank(o.storeId)) out.storeId = o.storeId;
   if (blank(out.unit) && !blank(o.unit)) out.unit = o.unit;
   if (out.qty == null && o.qty != null) out.qty = o.qty;
   return out;

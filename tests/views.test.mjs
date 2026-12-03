@@ -68,7 +68,7 @@ test('首页：所有清单都归档了 → 显示一句说明，不是空白', 
   } finally { dom.restore(); }
 });
 
-test('设置：语言是第一组的下拉框（没有组名，有读屏的名字）、同步 / 商店和分类 / 饮食 / AI 导入 / 外观 / 数据 / 关于的顺序和组名、外观立即生效且保留按钮、版本号', () => {
+test('设置：语言是第一组的下拉框（没有组名，有读屏的名字）、同步 / 商店、分类和食材 / 饮食 / AI 导入 / 外观 / 数据 / 关于的顺序和组名、外观立即生效且保留按钮、版本号', () => {
   const dom = installDom();
   try {
     setLang('zh-Hans');
@@ -80,7 +80,7 @@ test('设置：语言是第一组的下拉框（没有组名，有读屏的名�
     assert.equal(text(main.querySelector('h1')), '设置');
     // 语言：和别的 App 一样是下拉框，在最上面、没有组名；那一行的字跟着界面写（简体界面「语言 / Language」）
     const secs = main.querySelectorAll('.set-sec');
-    assert.deepEqual(secs.map(s => text(s.querySelector('h2'))), [null, '同步', '商店和分类', '饮食', 'AI 导入', '外观', '数据', '关于']);
+    assert.deepEqual(secs.map(s => text(s.querySelector('h2'))), [null, '同步', '商店、分类和食材', '饮食', 'AI 导入', '外观', '数据', '关于']);
     const select = secs[0].querySelector('select');
     assert.equal(select.attrs['aria-label'], '语言 / Language', '读屏念得出这是什么');
     assert.equal(select.parent.tag, 'label', '整行是 <label>：点哪里都行');
@@ -102,7 +102,7 @@ test('设置：语言是第一组的下拉框（没有组名，有读屏的名�
     assert.ok(text(main.querySelector('.set-version')).includes('picknest-v7'));
     assert.ok(text(main).includes('PickNest'));
     assert.deepEqual(all(main, el => el.tag === 'a').map(a => [a.attrs.href, text(a.querySelector('.set-label'))]),
-      [['#/settings/sync', '多设备同步'], ['#/settings/stores', '商店'], ['#/settings/categories', '分类'], ['#/settings/goals', '饮食目标'], ['#/settings/ai', 'AI 导入食谱'], ['#/settings/data', '备份与恢复'], ['#/deleted', '最近删除']]);
+      [['#/settings/sync', '多设备同步'], ['#/settings/stores', '商店'], ['#/settings/categories', '分类'], ['#/settings/ingredients', '食材'], ['#/settings/goals', '饮食目标'], ['#/settings/ai', 'AI 导入食谱'], ['#/settings/data', '备份与恢复'], ['#/deleted', '最近删除']]);
     // 同步没开：下面说是什么；数据下面说上次备份（还没备份过：琥珀色）
     assert.equal(text(secs[1].querySelector('.group-foot')), '用你自己的 GitHub 私有仓库，在 iPhone、iPad、Mac 之间同步。');
     assert.equal(text(secs[3].querySelector('.group-foot')), '还没设目标', '饮食目标下面写设了多少');

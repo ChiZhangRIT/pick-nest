@@ -288,14 +288,16 @@ test('加到清单的每一行：按人数换算，常备品、可选的默认�
   addFromInput(s, L, '冰糖', now());
   setStatus(s, s.data.items[itemId(s, L, '冰糖')].id, 'done', now());
   const lines = recipeLines(s, r, { servings: 3, listId: L });
+  // 先后照 orderedIngredients（第 20 步：没手动排过的按现在的分类）
   assert.deepEqual(lines.map(l => [l.name, l.qty, l.unit, l.staple, l.checked, l.haveLabel, !!l.have]), [
     ['五花肉', 750, 'g', false, true, '', false],
-    ['生抽', 3, '勺', true, false, '', false],
     ['洋葱', 1.5, '个', false, true, '2 个', true],
     ['香菜', null, '', false, false, '', false],
+    ['生抽', 3, '勺', true, false, '', false],
     ['冰糖', 30, 'g', false, true, '', false],
   ]);
-  assert.deepEqual(recipeLines(s, r).map(l => l.qty), [500, 2, 1, null, 20], '不给人数：食谱的人数');
+  assert.deepEqual(recipeLines(s, r).map(l => l.qty), [500, 1, null, 2, 20], '不给人数：食谱的人数');
+  assert.deepEqual(recipeLines(s, { ...r, ordered: true }).map(l => l.name), ['五花肉', '生抽', '洋葱', '香菜', '冰糖'], '手动排过的照存的');
   assert.ok(recipeLines(s, r, { listId: 'l_nope' }).every(l => !l.have), '清单不在：没有「已有」');
 });
 

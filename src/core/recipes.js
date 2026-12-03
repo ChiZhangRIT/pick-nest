@@ -4,7 +4,8 @@
 // 「加到清单」面板里的每一行（recipeLines：常备品、可选的默认不勾，清单上已有的写出来）和确认（addRecipeToList → items.js 的 addNeeds）。
 // 写法和 items.js 一样：操作函数直接改传进来的 state（页面在 ctx.mutate 里调用），记录经过 writeRecord / deletedRecord。
 // 确定性的规则，不用 AI：粘贴的食材拆不出来就整段当名字（宁可不认，也不认错），加进去以后还能改。
-// 第 11 步：标签（菜系、风格；预设存键、tagLabel 显示；tagChoices、usedTags、筛选在 searchRecipes 的 tags；管理标签：改名 / 合并、删除（预设删掉 = 藏起来，能恢复））、食材的默认顺序（ingredientGroup、sortIngredients、placeIngredients）、
+// 第 11 步：标签（菜系、风格；预设存键、tagLabel 显示；tagChoices、usedTags、筛选在 searchRecipes 的 tags；管理标签：改名 / 合并、删除（预设删掉 = 藏起来，能恢复））、食材的默认顺序（ingredientGroup、sortIngredients、placeIngredients；
+//   第 20 步起没手动排过的一律跟着现在的分类排：orderedIngredients）、
 // 重复的食材（duplicateOf、mergeIngredient）、食材替换（ingredientNames、replacePreview、replaceDuplicates、replaceIngredient）。
 // 第 12 步：成品图 photo（{ sha256, mime, w, h, bytes }）跟着 saveRecipe 存，给了才改；图片本身不在这里（core/blobStore.js、core/photo.js）。
 import { normName, writeRecord, deletedRecord, newId, live, homeLists, itemId, normalizeTags, normalizePhoto, TAG_GROUPS, GROCERY_CATEGORIES,
@@ -16,7 +17,7 @@ import { searchTerms } from './search.js';
 import { collatorFor } from './group.js';
 import { catalogSys } from './catalog.js';
 import { liveList, addNeeds, totalLabel, needsOf, NEED_MAX } from './items.js';
-import { isStaple, setStaple, memoryOf } from './memory.js';
+import { isStaple, setStaple, categoryChoice, canonicalKey, autoNames } from './memory.js';
 import { readNutrition, hasNutrition } from './foods.js';
 
 /** @typedef {import('./store.js').State} State */
@@ -503,14 +504,14 @@ const GROUP_EXTRA = new Map(/** @type {[string, IngGroup][]} */ ([
   ...['牛百叶', '鱼丸', '虾丸', '牛肉丸', '猪肉丸', '虾滑', '鱼滑'].map(k => [k, 'meat']),
   ...['小米辣', '葱姜蒜', '葱姜', '二荆条', '毛豆', '豌豆', '荷兰豆', '青豆', '豇豆', '扁豆', '蚕豆', '甜豆'].map(k => [k, 'produce']),
   ...['粉条', '宽粉', '红薯粉', '淀粉', '玉米淀粉', '土豆淀粉', '红薯淀粉', '生粉', '太白粉', '酵母', '泡打粉', '小苏打', '芝麻', '白芝麻', '黑芝麻', '枸杞', '红枣', '花生米',
-    '面筋', '烤麸', '海带', '银耳',
+    '面筋', '烤麸', '海带', '银耳', '葡萄干', '提子干',
     'cornstarch', 'baking powder', 'baking soda', 'yeast', 'breadcrumbs', 'vanilla extract'].map(k => [k, 'pantry']),
   ...['干辣椒', '辣椒面', '剁椒', '泡椒', '腐乳', '豆腐乳', '豆豉', '豉油', '蒸鱼豉油', '鱼露', '味淋', '味醂', '味噌', '孜然', '桂皮', '香叶', '草果', '丁香', '陈皮',
     '小茴香', '白胡椒', '黑胡椒', '胡椒', '十三香', '红油', '藤椒油', '黄豆酱', '郫县豆瓣', '豆瓣', '腐乳汁', 'cumin', 'paprika', 'cinnamon', 'oregano', 'chili flakes', 'fish sauce', 'mirin', 'miso'].map(k => [k, 'condiments']),
 ]));
 // 豆制品和蛋奶一组（对照表里豆腐在蔬果：超市里它常和菜放在一起；做菜时它是「蛋奶豆制品」）。
 // 带「牛」「羊」「猪」的不算：牛百叶是牛肚，不是豆制品
-const SOY = ['豆腐', '豆干', '豆皮', '腐竹', '千张', '百叶', '素鸡', '豆泡', 'tofu'];
+const SOY = ['豆腐', '豆干', '香干', '豆皮', '腐竹', '千张', '百叶', '素鸡', '豆泡', 'tofu'];
 const OFFAL = /[牛羊猪]/;
 // 对照表也猜不出时，看中文名字的结尾 / 开头（鲫鱼、肋排、菜籽油、蒜末、葱花……）；猜不出的是「其他」
 /** @type {[string, IngGroup][]} */
@@ -523,20 +524,8 @@ const ENDS = [['盐', 'condiments'], ['糖', 'condiments'], ['醋', 'condiments'
 const STARTS = ['葱', '姜', '蒜'];
 const HAN = /[㐀-鿿豈-﫿]/;
 
-/**
- * 一样食材归哪一组（默认顺序用）：清单上自己选过分类的（memory 的 categorySet，选的是预置分类）→ 上面几个做菜常见的 →
- * 豆制品 → core/catalog.js 的对照（和清单上的分类同一张表）→ 中文名字的结尾（「…鱼」「…油」）、开头（「葱花」「姜片」）→ 其他
- * @param {State} state @param {unknown} name @returns {IngGroup}
- */
-export function ingredientGroup(state, name) {
-  const key = normName(name);
-  if (!key) return 'other';
-  // 分错了改一次就记住了：在清单上把它改到哪个分类，食谱里也按那个排
-  const m = memoryOf(state, key);
-  if (m && m.categorySet && m.categoryId) {
-    const c = own(isObj(state.data.categories) ? state.data.categories : {}, m.categoryId);
-    if (c && !c.deleted && GROCERY_CATEGORIES.includes(c.sys)) return SYS_GROUP[c.sys] || 'other';
-  }
+/** 自动认的组（不看记住的分类）：上面几个做菜常见的 → 豆制品 → 对照表 → 中文名字的结尾、开头 → 其他 @param {string} key normName 过的名字 @returns {IngGroup} */
+function autoGroup(key) {
   const extra = GROUP_EXTRA.get(key);
   if (extra) return extra;
   const sys = catalogSys(key);
@@ -550,6 +539,34 @@ export function ingredientGroup(state, name) {
 }
 
 /**
+ * 一个分类在食谱里算哪一组：预置的食材分类按 SYS_GROUP（面包、冷冻、零食饮料、日用是「其他」）；自己加的、删掉的、没有 → null
+ * （食谱不知道它算哪一组，照自动的）。「设置 → 食材」的面板拿它和自动认的组比：分类是「蔬果」、食谱里却排在「蛋奶豆制品」（豆腐）时说一句
+ * @param {State} state @param {unknown} id @returns {IngGroup | null}
+ */
+export function categoryGroup(state, id) {
+  const c = typeof id === 'string' && id ? own(isObj(state.data.categories) ? state.data.categories : {}, id) : null;
+  return c && !c.deleted && GROCERY_CATEGORIES.includes(c.sys) ? SYS_GROUP[c.sys] || 'other' : null;
+}
+
+/**
+ * 一样食材归哪一组（默认顺序用）：自己选过分类的（清单上、「设置 → 食材」里改的：memory.js 的 categoryChoice，按这一样食材查，
+ * 选的是预置分类；自己加的分类不知道算哪一组，照自动的）→ 上面几个做菜常见的 → 豆制品 → core/catalog.js 的对照（和清单上的分类同一张表）→
+ * 中文名字的结尾（「…鱼」「…油」）、开头（「葱花」「姜片」）→ 其他。自动的先按 canonical 的名字认，是「其他」再按写的名字、括号前面那段
+ * @param {State} state @param {unknown} name @returns {IngGroup}
+ */
+export function ingredientGroup(state, name) {
+  const key = normName(name);
+  if (!key) return 'other';
+  // 分错了改一次就记住了：在清单上、「设置 → 食材」里把它改到哪个分类，食谱里也按那个排（没手动排过的食谱马上跟着重排：orderedIngredients）
+  const cat = categoryChoice(state, name);
+  const chosen = cat.set ? categoryGroup(state, cat.id) : null;
+  if (chosen) return chosen;
+  // 先按 canonical 的名字认，是「其他」再按写的名字、写的名字括号前面那段（autoNames：「藕（切片）」按「藕」认）
+  for (const n of autoNames(state, name)) { const g = autoGroup(normName(n)); if (g !== 'other') return g; }
+  return 'other';
+}
+
+/**
  * 按组排（ING_GROUPS 的顺序），同一组里保持原来的先后（稳定）。返回新的数组，里面还是原来那几个对象
  * @template {{ name: string }} T @param {State} state @param {T[]} ings @returns {T[]}
  */
@@ -558,8 +575,20 @@ export function sortIngredients(state, ings) {
 }
 
 /**
- * 新加的几样放到哪（编辑页：粘贴进来的马上放，「加一样」写的保存时放）：ordered 不是 true（新建的食谱、还没手动排过）→ 整张按组排；
- * 是 true（手动 ↑↓ 排过，或者是已经存过的食谱：原来的几行不自己挪）→ 别的不动，新的（keys）一样一样插到它那一组的最后（这一组还没有的，放在前面几组的最后；前面也没有就放最前）。
+ * 一道食谱的食材按什么顺序显示（第 20 步，用户 2026-12-03 定的）：没手动排过的（ordered 不是 true）一律按现在的分类排（sortIngredients：
+ * 清单上、「设置 → 食材」里改了分类马上跟着变，同步来的也是；同一组里照存的先后）；手动 ↑↓ 排过的照存的顺序。
+ * 食谱页、编辑页一打开的那几行、「加到清单」（recipeLines）、生成购物清单（planLines）、估算的明细都按它。第 11 步以前存的、没有 ordered 的也排
+ * （存的顺序到下次保存前不改）。返回新的数组，里面还是原来那几个对象
+ * @template {{ name: string }} T @param {State} state @param {{ ordered?: boolean, ings: T[] }} recipe @returns {T[]}
+ */
+export function orderedIngredients(state, recipe) {
+  const ings = recipe && Array.isArray(recipe.ings) ? recipe.ings : [];
+  return recipe && recipe.ordered === true ? ings.slice() : sortIngredients(state, ings);
+}
+
+/**
+ * 新加的几样放到哪（编辑页：粘贴进来的马上放，「加一样」写的保存时放）：ordered 不是 true（还没手动排过）→ 整张按组排；
+ * 是 true（手动 ↑↓ 排过：原来的几行是用户自己的顺序）→ 别的不动，新的（keys）一样一样插到它那一组的最后（这一组还没有的，放在前面几组的最后；前面也没有就放最前）。
  * keys 里一个也不在 ings 里 → 原样。返回新的数组
  * @template {{ key: string, name: string }} T @param {State} state @param {T[]} ings @param {Iterable<string>} keys @param {boolean} ordered @returns {T[]}
  */
@@ -694,9 +723,12 @@ export function replaceIngredient(state, from, to, now = Date.now()) {
     writeRecord(state, 'recipes', { ...recipe, ings }, now);
     recipes++; rows += n;
   }
-  if (normName(name) !== k && isStaple(state, from)) {
+  // 常备品按这一样食材记（第 20 步：食材的键）：只换写法的、「盐（腌料）」换成「盐」不动；换成别的一样时新的标上，
+  // 旧的那一样没有食谱再用了才取消（「盐（腌料）」换成「海盐」，别的食谱里的「盐」还是常备品）
+  const fk = canonicalKey(state, from);
+  if (canonicalKey(state, name) !== fk && isStaple(state, from)) {
     setStaple(state, name, true, now);
-    setStaple(state, /** @type {string} */ (from), false, now);
+    if (!live(state, 'recipes').some(r => r.ings.some((/** @type {Ingredient} */ g) => canonicalKey(state, g.name) === fk))) setStaple(state, /** @type {string} */ (from), false, now);
   }
   return { recipes, rows };
 }
@@ -752,8 +784,9 @@ export function validateRecipe(input) {
 
 /**
  * 保存食谱（编辑页的「保存」）：id 是 null 就新建（newId('r_')）。食材的 key 照留（排顺序、改名都不变），新的行给一个新的；
- * 原来那一行上不认识的字段（新版加的）照样留着。input.place 里的（「加一样」新写的）按类别放好：新建的、没手动排过的整张按组排，
- * 已经存过的、手动排过的只把它们放进各自那一组的最后（placeIngredients），原来的几行不动。有错什么也不改，返回错误。这道食谱已经删了 → errors.recipe
+ * 原来那一行上不认识的字段（新版加的）照样留着。编辑页的保存（给了 input.place：「加一样」新写的那几行）：没手动排过的（ordered 不是 true）
+ * 整张按现在的分类排好再存；手动排过的只把 place 里的放进各自那一组的最后（placeIngredients），原来的几行不动。没给 place 的照交来的顺序存
+ * （显示时照样按 orderedIngredients 排）。有错什么也不改，返回错误。这道食谱已经删了 → errors.recipe
  * @param {State} state @param {string | null} id @param {RecipeInput} input @param {number} [now]
  * @returns {{ ok: true, id: string, recipe: Recipe } | { ok: false, errors: Record<string, any> }}
  */
@@ -772,9 +805,9 @@ export function saveRecipe(state, id, input, now = Date.now()) {
     return /** @type {Ingredient} */ ({ ...(old.get(key) || {}), ...g, key });
   });
   const ordered = v.clean.ordered !== undefined ? v.clean.ordered : !!(prev && prev.ordered);
-  // 已经存过的食谱，原来那几行不自己挪（第 11 步以前存的没有 ordered，可能是以前用 ↑↓ 排好的，悄悄整张重排就找不回来了）：
-  // 只把新的放进它那一组的最后；整张排只在新建的（还没手动排过）和「按类别重新排」
-  if (Array.isArray(input.place)) ings = placeIngredients(state, ings, input.place.filter(k => typeof k === 'string'), ordered || !!prev);
+  // 编辑页的保存（给了 place）：第 20 步起没手动排过的整张按现在的分类排好再存（显示时本来就这么排：orderedIngredients，存的和看到的一样），
+  // 存过的「加一样」、粘贴的也是；手动 ↑↓ 排过的是用户自己的顺序，只把「加一样」新写的放进它那一组的最后。没给 place 的照交来的存
+  if (Array.isArray(input.place)) ings = ordered ? placeIngredients(state, ings, input.place.filter(k => typeof k === 'string'), true) : sortIngredients(state, ings);
   const rid = prev ? prev.id : newId('r_');
   const rec = prev ? { ...prev, ...v.clean, ings } : { id: rid, createdAt: now, ...v.clean, ings };
   const recipe = /** @type {Recipe} */ (writeRecord(state, 'recipes', rec, now));
@@ -805,6 +838,7 @@ export function defaultTarget(state, prefer = null) {
  */
 /**
  * 「加到清单」面板里的每一行：按人数换算过的用量（scaleIngredients）、是不是常备品、清单上是不是已经有了、是不是这道菜已经加过。没名字的行不列。
+ * 先后照 orderedIngredients（没手动排过的按现在的分类）。
  * 这道菜已经加过的默认不勾：再打开面板多半是来看看加了什么，一下点「加到清单」就把用量翻倍了；真要再做一次，勾上就是再加一份
  * @param {State} state @param {Recipe} recipe @param {{ servings?: number | null, listId?: string | null }} [opts]
  * @returns {RecipeLine[]}
@@ -812,7 +846,7 @@ export function defaultTarget(state, prefer = null) {
 export function recipeLines(state, recipe, { servings = null, listId = null } = {}) {
   const items = isObj(state.data.items) ? state.data.items : {};
   const list = listId ? liveList(state, listId) : null;
-  return scaleIngredients(recipe, servings ?? recipe.servings).filter(g => g.name.trim()).map(g => {
+  return scaleIngredients({ ...recipe, ings: orderedIngredients(state, recipe) }, servings ?? recipe.servings).filter(g => g.name.trim()).map(g => {
     const staple = isStaple(state, g.name);
     const it = list ? own(items, itemId(state, list.id, g.name)) : null;
     const have = it && !it.deleted && (it.status === 'need' || it.status === 'later') ? it : null;

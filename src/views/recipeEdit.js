@@ -12,8 +12,10 @@
 //   - 标签：「菜系」「风格」两组开关（预设按界面语言写出来、别的食谱用过的、自己加的：core/recipes.js 的 tagChoices；删掉的预设不列），
 //     「自己加」开一个名字面板（写的是某个预设的字就是那个预设：存键）
 //   - 食材的默认顺序：粘贴进来的马上按类别放好（placeIngredients），「加一样」写的保存时再放（写着名字的时候行不能跳走：iPhone 上点同一行的数量框
-//     名字框就失去焦点，这时挪走就点空了）；↑↓ 排过（ordered）、已经存过的食谱，新加的只放进它那一组的最后（原来的几行不自己挪）；
+//     名字框就失去焦点，这时挪走就点空了）；↑↓ 排过（ordered）的，新加的只放进它那一组的最后（原来的几行是用户自己的顺序）；
 //     「按类别重新排」整张排一次、去掉 ordered
+//   - 第 20 步：没手动排过的（ordered 不是 true，第 11 步以前存的也是）一打开就按现在的分类排好（core/recipes.js 的 orderedIngredients，和食谱页一样；
+//     接着改的草稿也排），粘贴进来的整张排，保存时整张排好再存（saveRecipe）；打字的时候行不自己跳，别处改了分类等保存时再排
 //   - 重复的食材：名字写好（change）时这道菜里已经有同一样（duplicateOf）→ 这一行下面提醒「这道菜里已经有「生抽」了」[合并] [仍然加一行]；
 //     提醒是就地插进这一行的，不重画（不然刚点的下一个输入框就没了）
 // 第 12 步：成品图（几人份下面）：「添加成品图」打开系统的选图（<input type=file accept=image/*>：iPhone 上能拍照、从相册选）→
@@ -33,7 +35,7 @@
 import { h, icon, keepUnderFinger } from '../ui/dom.js';
 import { t } from '../i18n.js';
 import { field, showErr, onEnter } from '../ui/form.js';
-import { liveRecipe, validateRecipe, saveRecipe, sortIngredients, placeIngredients, duplicateOf, mergeIngredient, tagChoices, addTag, removeTag, hasTag,
+import { liveRecipe, validateRecipe, saveRecipe, sortIngredients, placeIngredients, orderedIngredients, duplicateOf, mergeIngredient, tagChoices, addTag, removeTag, hasTag,
   tagLabel, tagId, repeatedRows } from '../core/recipes.js';
 import { formatQty, readQty, stepQty } from '../core/parse.js';
 import { canon, newId, normName, hash64, normalizeTags, normalizePhoto, TAG_GROUPS, NUTRIENTS } from '../core/store.js';
@@ -51,11 +53,15 @@ import { nowrapParts } from '../ui/logSheet.js';
 export const DRAFT_PREFIX = 'picknest.draft.recipe.';
 const defaultStorage = () => { try { return globalThis.localStorage || null; } catch (e) { return null; } };
 
-/** 食谱 → 编辑页的工作副本（数量、几人份是输入框里的写法） */
-export function workingCopy(r) {
+/**
+ * 食谱 → 编辑页的工作副本（数量、几人份是输入框里的写法）。给了 state：食材的先后照 orderedIngredients（没手动排过的按现在的分类，和食谱页一样；
+ * 没改过的工作副本和它比，打开时排了也不算修改）
+ */
+export function workingCopy(r, state = null) {
+  const ings = r ? (state ? orderedIngredients(state, r) : r.ings) : [];
   return {
     name: r ? r.name : '', servings: r && r.servings ? formatQty(r.servings) : '', steps: r ? r.steps : '', source: r ? r.source : '', note: r ? r.note : '',
-    ings: r ? r.ings.map(g => ({ key: g.key, name: g.name, qty: formatQty(g.qty), unit: g.unit, note: g.note, optional: g.optional })) : [],
+    ings: ings.map(g => ({ key: g.key, name: g.name, qty: formatQty(g.qty), unit: g.unit, note: g.note, optional: g.optional })),
     tags: normalizeTags(r && r.tags), ordered: !!(r && r.ordered), photo: normalizePhoto(r && r.photo),
     nutrition: nutStrings(r && r.nutrition),
   };
@@ -116,7 +122,7 @@ export function render(main, params, ctx, deps = {}) {
     return undefined;
   }
   const backTo = isNew ? '/recipes' : '/r/' + encodeURIComponent(id);
-  let base = canon(workingCopy(src));
+  let base = canon(workingCopy(src, ctx.state));
 
   // ---------- 另存的草稿 ----------
   function readDraft() {
@@ -136,10 +142,12 @@ export function render(main, params, ctx, deps = {}) {
   const before = ho ? readDraft() : null;
   const saved = ho ? { w: ho.w, place: [], ai: ho.ai } : readDraft(), draft = saved && saved.w;
   const aiInfo = isNew ? aiInfoOf(saved && saved.ai) : null;
-  const w = draft ? { ...workingCopy(src), ...draft, ings: draft.ings.map(g => ({ key: String(g.key || newId('g_')), name: String(g.name ?? ''), qty: String(g.qty ?? ''), unit: String(g.unit ?? ''), note: String(g.note ?? ''), optional: g.optional === true })) } : workingCopy(src);
+  const w = draft ? { ...workingCopy(src, ctx.state), ...draft, ings: draft.ings.map(g => ({ key: String(g.key || newId('g_')), name: String(g.name ?? ''), qty: String(g.qty ?? ''), unit: String(g.unit ?? ''), note: String(g.note ?? ''), optional: g.optional === true })) } : workingCopy(src, ctx.state);
   // 旧版存的草稿没有标签、ordered：用这道食谱现在的；坏了的整理一下
   w.tags = normalizeTags(draft && draft.tags !== undefined ? draft.tags : w.tags);
   w.ordered = w.ordered === true;
+  // 接着改的草稿也按现在的分类排（没手动排过的；第 20 步）：和食谱页、保存以后的一样，打开时排，打字时不跳
+  if (draft && !w.ordered) w.ings = sortIngredients(ctx.state, w.ings);
   w.photo = normalizePhoto(w.photo);       // 旧版存的草稿没有 photo：上面已经是这道食谱现在的
   w.nutrition = nutStrings(w.nutrition);   // 旧版存的草稿没有 nutrition：上面已经是这道食谱现在的
   // 「加一样」写的、还没按类别放好的那几行（保存时放：saveRecipe 的 place）；草稿里也记着，接着改时照样放
@@ -404,9 +412,8 @@ export function render(main, params, ctx, deps = {}) {
     // 只有一行空的（刚点了「加一样」还没写）：换掉它，不留一个空行在中间
     if (w.ings.length && w.ings.every(g => !g.name.trim() && !g.qty.trim() && !g.unit.trim() && !g.note.trim())) { w.ings = []; fresh.clear(); }
     const added = got.map(g => blank(g));
-    // 粘贴进来的马上按类别放好：新建的、没手动排过的整张排；排过的、已经存过的食谱放进各自那一组的最后（原来的几行不自己挪，
-    // 和保存时一样：第 11 步以前存的食谱可能是以前用 ↑↓ 排好的）
-    const keep = w.ordered || !isNew;
+    // 粘贴进来的马上按类别放好：没手动排过的整张排（第 20 步起存过的也是，和保存时一样）；排过的放进各自那一组的最后（原来的几行是用户自己的顺序）
+    const keep = w.ordered;
     w.ings = placeIngredients(ctx.state, [...w.ings, ...added], added.map(g => g.key), keep);
     if (!keep) fresh.clear();
     touched();
@@ -617,7 +624,7 @@ export function render(main, params, ctx, deps = {}) {
   /** 横幅上的「放弃修改」：丢掉另存的草稿，回到这道食谱现在的样子（新建的回到空白） */
   function discard() {
     dropDraft();
-    Object.assign(w, workingCopy(src && liveRecipe(ctx.state, id)));
+    Object.assign(w, workingCopy(src && liveRecipe(ctx.state, id), ctx.state));
     sweep();                            // 草稿里加的图（这道食谱没在用的）
     base = canon(w);
     nameIn.value = w.name; svIn.value = w.servings; stepsIn.value = w.steps; sourceIn.value = w.source; noteIn.value = w.note;

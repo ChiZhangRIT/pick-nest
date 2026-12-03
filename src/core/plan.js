@@ -13,7 +13,7 @@ import { own, isObj, str } from './util.js';
 import { readQty } from './parse.js';
 import { isDay } from './dates.js';
 import { liveList, addNeeds, removeNeeds, sourceItems, needsFrom, needName, totalLabel, NEED_MAX } from './items.js';
-import { liveRecipe, scaleIngredients, SERVINGS_MAX } from './recipes.js';
+import { liveRecipe, scaleIngredients, orderedIngredients, SERVINGS_MAX } from './recipes.js';
 import { isStaple, setStaple } from './memory.js';
 
 /** @typedef {import('./store.js').State} State */
@@ -218,10 +218,10 @@ function portionOf(state, source) {
   for (const l of [...boughtLists].sort()) if (!open.has(l)) lists.push(l);
   return { open, bought, lists };
 }
-/** 这道菜按它的人数换算过的食材（没名字的不算）；食谱不在 → [] @param {State} state @param {PlanEntry} e */
+/** 这道菜按它的人数换算过的食材（没名字的不算；先后照 orderedIngredients：没手动排过的按现在的分类）；食谱不在 → [] @param {State} state @param {PlanEntry} e */
 function dishIngredients(state, e) {
   const r = liveRecipe(state, e.recipeId);
-  return r ? scaleIngredients(r, e.servings ?? r.servings).filter(g => g.name.trim()) : [];
+  return r ? scaleIngredients({ ...r, ings: orderedIngredients(state, r) }, e.servings ?? r.servings).filter(g => g.name.trim()) : [];
 }
 /** @param {{ name: string, qty: number | null, unit: string }} g @returns {{ name: string, qty: number | null, unit: string, ing?: string }} */
 const needLine = (g) => ({ name: g.name.trim(), qty: g.qty, unit: g.unit.trim() });

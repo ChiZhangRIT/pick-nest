@@ -107,10 +107,11 @@ test('食谱页：没填每人份的写「每人份约 …（估算，3 样没�
     const total = estimateRecipe(S(), S().data.recipes[env.ids.hsr]).total;
     assert.equal(byCls(sh.el, 'est-total').textContent, `2 人份一共约 ${total.kcal}${NB}千卡 · 蛋白质${NB}${total.protein}${NB}g · 碳水${NB}${total.carbs}${NB}g · 脂肪${NB}${total.fat}${NB}g`);
     assert.equal(byCls(byCls(sh.el, 'est-missing'), 'group-h').textContent, '没算进去的（3 样）');
+    // 先后和食谱页一样（第 20 步 orderedIngredients：肉类、豆制品、粮油）
     assert.deepEqual(rowsIn(sh, 'est-missing'), [
-      ['油', '', '', '没写用量（适量、少许）：在「编辑」里写上就能算 · 按表里的「油」'],   // 写的名字对上的那个（不是表里第一个名字「植物油」）
+      ['鸡腿', '2 个', '', '不知道一个有多重 · 按表里的「鸡腿」'],
       ['鱼豆腐', '200 g', '', '营养表里没有这一样'],
-      ['鸡腿', '2 个', '', '不知道一个有多重 · 按表里的「鸡腿」']]);
+      ['油', '', '', '没写用量（适量、少许）：在「编辑」里写上就能算 · 按表里的「油」']]);   // 写的名字对上的那个（不是表里第一个名字「植物油」）
     assert.deepEqual(rowsIn(sh, 'est-counted'), [
       ['五花肉', '500 g', `约${NB}${food('五花肉').per100.kcal * 5}${NB}千卡`, '按表里的「五花肉」'],   // 写的就是克：不再写一遍
       ['生抽', '2 勺', `约${NB}${Math.round(food('生抽').per100.kcal * 2 * food('生抽').grams.勺 / 100)}${NB}千卡`, `${2 * food('生抽').grams.勺}${NB}g · 按表里的「生抽」`]]);
@@ -330,8 +331,8 @@ test('英文界面、繁体界面：每人份的那一行、明细里表里的�
     assert.equal(byCls(fid(main, 'rcp-est'), 'rcp-est-note').textContent, ' (estimate; 3 items not counted)');
     await fid(main, 'rcp-est').click();
     const sh = env.sheet();
-    assert.deepEqual(rowsIn(sh, 'est-missing').map(r => r[3]), ['No amount (to taste). Add one in Edit to count it · Matched “vegetable oil”', 'Not in the nutrition table',
-      'Don’t know what 1 个 weighs · Matched “chicken drumstick”'.replace('chicken drumstick', food('鸡腿').en[0])]);
+    assert.deepEqual(rowsIn(sh, 'est-missing').map(r => r[3]), ['Don’t know what 1 个 weighs · Matched “chicken drumstick”'.replace('chicken drumstick', food('鸡腿').en[0]),
+      'Not in the nutrition table', 'No amount (to taste). Add one in Edit to count it · Matched “vegetable oil”']);
     assert.equal(byCls(byCls(sh.el, 'est-missing'), 'group-h').textContent, 'Not Counted (3)');
   } finally { env.done(); }
   env = setup({ lang: 'zh-Hant-TW' });
@@ -339,7 +340,7 @@ test('英文界面、繁体界面：每人份的那一行、明细里表里的�
     const main = env.mount(recipeView, { name: 'recipe', id: env.ids.hsr });
     assert.equal(byCls(fid(main, 'rcp-est'), 'rcp-est-note').textContent, '（估算，3 項沒算進去）');
     await fid(main, 'rcp-est').click();
-    assert.equal(rowsIn(env.sheet(), 'est-missing')[2][3], '不知道一个有多重 · 依表裡的「雞腿」', '表裡的名字按字轉成繁體；用戶寫的單位照原樣');
+    assert.equal(rowsIn(env.sheet(), 'est-missing')[0][3], '不知道一个有多重 · 依表裡的「雞腿」', '表裡的名字按字轉成繁體；用戶寫的單位照原樣');
   } finally { env.done(); }
 });
 

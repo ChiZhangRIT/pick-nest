@@ -10,7 +10,8 @@ import { t } from '../i18n.js';
 import { field, showErr } from './form.js';
 import { liveRecipe, recipeName, recipeLines, addRecipeToList, groceryLists, defaultTarget, SERVINGS_MAX } from '../core/recipes.js';
 import { qtyLabel, formatQty, readQty } from '../core/parse.js';
-import { listName, newId, normName } from '../core/store.js';
+import { listName, newId } from '../core/store.js';
+import { canonicalKey } from '../core/memory.js';
 
 /** addToListSheet(ctx, recipeId, { listId })：打开面板；食谱不在了 → null */
 export function addToListSheet(ctx, recipeId, { listId = null } = {}) {
@@ -20,12 +21,12 @@ export function addToListSheet(ctx, recipeId, { listId = null } = {}) {
   let target = defaultTarget(ctx.state, listId);
   let servings = r0.servings;
   const checked = new Map();          // key → 勾没勾（没碰过的按默认）
-  const staples = new Map();          // normName → { name, on }（这次标 / 取消的）
+  const staples = new Map();          // 食材的键（canonicalKey）→ { name, on }（这次标 / 取消的；常备品按这一样食材记：「盐（腌料）」「盐」一起）
   const rows = new Map();             // key → { li, box, qty, have, chip }
 
   const lines = () => recipeLines(ctx.state, liveRecipe(ctx.state, recipeId) || r0, { servings, listId: target });
   const isOn = (ln) => (checked.has(ln.key) ? checked.get(ln.key) : ln.checked);
-  const stapleOf = (ln) => { const s = staples.get(normName(ln.name)); return s ? s.on : ln.staple; };
+  const stapleOf = (ln) => { const s = staples.get(canonicalKey(ctx.state, ln.name)); return s ? s.on : ln.staple; };
 
   // 加到哪张
   const listSel = h('select.f-in', { dataset: { fid: 'atl-list' }, onchange: () => { target = listSel.value; paint(); } },
@@ -64,10 +65,10 @@ export function addToListSheet(ctx, recipeId, { listId = null } = {}) {
     const have = h('span.atl-have');
     const chip = h('button.chip.atl-staple', { type: 'button', 'aria-label': t('rcp.atlStapleOn', { name: ln.name }), dataset: { fid: 'atl-st-' + ln.key },
       onclick: () => {
-        const on = !stapleOf(ln), key = normName(ln.name);
+        const on = !stapleOf(ln), key = canonicalKey(ctx.state, ln.name);
         staples.set(key, { name: ln.name, on });
-        // 标成常备品 = 家里有，这次先不勾；取消了就勾回来（可选的照样不勾）。同名的几行（腌料、调味里各一行「盐」）一起：常备品是按名字记的
-        for (const x of lines()) if (normName(x.name) === key) checked.set(x.key, !on && !x.optional);
+        // 标成常备品 = 家里有，这次先不勾；取消了就勾回来（可选的照样不勾）。同一样的几行（腌料、调味里各一行「盐」，「盐（腌料）」也是）一起：常备品是按这一样食材记的
+        for (const x of lines()) if (canonicalKey(ctx.state, x.name) === key) checked.set(x.key, !on && !x.optional);
         paint();
       } }, t('rcp.staple'));
     const li = h('li.atl-row', null,

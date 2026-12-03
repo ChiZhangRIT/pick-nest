@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { mergeStates, normalizeState, canon, ensureSeeds, blankState } from '../src/core/store.js';
 import { rememberFood, foodId } from '../src/core/foods.js';
 import { findFood } from '../src/core/nutrition.js';
-import { saveIngredientFood, clearIngredientFood, estimateRecipe } from '../src/core/estimate.js';
+import { saveIngredientFood, clearIngredientFood, clearIngredientNutrition, resolveIngredient, estimateRecipe } from '../src/core/estimate.js';
 import { saveRecipe, addTag, deleteTag, setTagHidden } from '../src/core/recipes.js';
+import { setIngredientCategory, setIngredientStore, forgetIngredient, ingredientRow } from '../src/core/ingredients.js';
+import { setStaple, recordUse, recordPurchase } from '../src/core/memory.js';
 
 // 合并规则的整体性质（见 docs/DATA_MODEL.md「合并」）：items、memory、foods 各自从头建的同一条要补字段，这让合并不满足结合律，
 // 所以这里不查结合律，查真正要紧的：顺序无关、重复合并不变，以及三台设备经过同一个仓库轮流同步时会收敛、不来回上传、不丢补过来的字段。
@@ -29,10 +31,13 @@ function maker(rnd) {
     categoryId: pickOf([null, 'c_dairy']), storeId: pickOf([null, 's_costco', 's_target']), status: pickOf(['need', 'done']),
     doneAt: null, needs: {}, createdAt: created, updatedAt: created + Math.floor(rnd() * 5000),
   });
+  // 第 20 步：选过的分类（categorySet）、常备品、自己指定的商店（storeId），约 15% 是忘掉了的（软删除）
   const mem = created => ({
     id: 'm_x', name: '牛奶', kind: 'grocery', categoryId: pickOf([null, 'c_dairy']), unit: pickOf(['', '盒']), qty: null,
+    ...(rnd() < 0.4 ? { categorySet: true } : {}), ...(rnd() < 0.3 ? { staple: true } : {}), ...(rnd() < 0.4 ? { storeId: pickOf(['s_hmart', 's_costco']) } : {}),
     stores: Object.fromEntries(pickOf([[], [['s_costco', { n: 2, at: 1500 }]], [['s_target', { n: 1, at: 2500 }]]])),
     uses: Math.floor(rnd() * 5), lastAt: Math.floor(rnd() * 5000), createdAt: created, updatedAt: created + Math.floor(rnd() * 5000),
+    ...(rnd() < 0.15 ? { deleted: true, deletedAt: created + 10 } : {}),
   });
   return (created = pickOf([1000, 2000, 3000])) =>
     ensureSeeds(normalizeState({ app: 'picknest', v: 1, data: { items: { i_x: item(created) }, memory: { m_x: mem(created) } } }));
@@ -494,5 +499,195 @@ test('删除 / 恢复标签：三台设备操作和同步穿插着来，会收�
     assert.ok(rounds < 300 && pushes <= 6, `第 ${k} 组：没有收敛或上传了 ${pushes} 次`);
     for (const d of devs) assert.equal(canon(d), canon(remote), `第 ${k} 组：设备和云端不一样`);
     for (const [key, hidden] of Object.entries(want)) assert.equal(remote.settings[key] === true, hidden, `第 ${k} 组：${key}`);
+  }
+});
+
+// ---------- memory 上一样食材的设置（第 20 步：「设置 → 食材」改分类、指定商店、常备品、忘掉、忘掉以后再记）----------
+// 照实际的操作编：每台设备上随机做几次加进清单（recordUse）、勾掉记次数、改分类、指定 / 去掉商店、标 / 取消常备品、忘掉；
+// 带说明的写法（「藕（切片）」）也写到「藕」那一条上。合并以后每台设备上「藕」这一行（分类、商店、常备品）一样
+function ingredientMemMaker(rnd) {
+  const pickOf = a => a[Math.floor(rnd() * a.length)];
+  return (created = pickOf([1000, 2000, 3000])) => {
+    const s = ensureSeeds(blankState());
+    let at = created;
+    for (let i = 0, n = 1 + Math.floor(rnd() * 4); i < n; i++) {
+      at += 100 * (1 + Math.floor(rnd() * 20));
+      const op = rnd(), name = pickOf(['藕', '藕（切片）', '藕, 去皮']);
+      if (op < 0.2) recordUse(s, name, 'grocery', at);
+      else if (op < 0.3) recordPurchase(s, name, pickOf(['s_costco', 's_hmart']), 'grocery', at);
+      else if (op < 0.5) setIngredientCategory(s, name, pickOf(['c_produce', 'c_frozen', null, 'auto']), at);
+      else if (op < 0.65) setIngredientStore(s, name, pickOf(['s_hmart', 's_target', null]), at);
+      else if (op < 0.8) setStaple(s, name, rnd() < 0.5, at);
+      else forgetIngredient(s, name, at);
+    }
+    return ensureSeeds(normalizeState(s));
+  };
+}
+const ingLook = (s) => { const r = ingredientRow(s, '藕'); return canon([r.category, r.store, r.staple, r.own]); };
+
+test('合并 memory 上一样食材的设置（第 20 步）：顺序无关、重复合并结果不变（随机操作，有忘掉、忘掉以后再记）', () => {
+  const make = ingredientMemMaker(prng(61));
+  for (let k = 0; k < 500; k++) {
+    const a = make(), b = make();
+    const ab = merged(a, b);
+    assert.equal(canon(ab), canon(merged(b, a)), `第 ${k} 组：merge(a,b) ≠ merge(b,a)`);
+    assert.equal(canon(merged(ab, a)), canon(ab), `第 ${k} 组：再合并 a 变了`);
+    assert.equal(canon(merged(ab, b)), canon(ab), `第 ${k} 组：再合并 b 变了`);
+    assert.equal(canon(merged(ab, ab)), canon(ab), `第 ${k} 组：和自己合并变了`);
+  }
+});
+
+test('合并 memory 上一样食材的设置（第 20 步）：三台设备轮流同步会收敛，最多上传 6 次，收敛以后每台设备上「藕」的分类、商店、常备品一样', () => {
+  const rnd = prng(67), make = ingredientMemMaker(rnd);
+  for (let k = 0; k < 300; k++) {
+    const devs = (k % 2 === 0 ? [1000, 2000, 3000] : [undefined, undefined, undefined]).map(c => make(c));
+    let remote = null, pushes = 0, quiet = 0, rounds = 0, last = 0;
+    while (quiet < 3 && rounds < 300) {
+      rounds++;
+      const i = quiet > 0 ? (last + 1) % 3 : Math.floor(rnd() * 3);
+      last = i;
+      const next = remote ? merged(devs[i], remote) : devs[i];
+      devs[i] = next;
+      if (!remote || canon(next) !== canon(remote)) { remote = next; pushes++; quiet = 0; } else quiet++;
+    }
+    assert.ok(rounds < 300 && pushes <= 6, `第 ${k} 组：没有收敛或上传了 ${pushes} 次`);
+    for (const d of devs) assert.equal(ingLook(d), ingLook(remote), `第 ${k} 组：「藕」的设置不一样`);
+  }
+});
+
+test('合并 memory：忘掉了的不会从另一台设备从头建的那条回来；操作、同步穿插着来（先拉过再改的，推上去以后和本机的一样）', () => {
+  const rnd = prng(71);
+  const pickOf = a => a[Math.floor(rnd() * a.length)];
+  for (let k = 0; k < 200; k++) {
+    // 一台设备设了分类、商店，同步；另一台离线时从头建了「藕」（只记了一次用），这一台忘掉了「藕」
+    let a = ensureSeeds(blankState()), b = ensureSeeds(blankState());
+    setIngredientCategory(a, '藕', 'c_frozen', 1000);
+    setIngredientStore(a, '藕', 's_hmart', 1100);
+    recordUse(b, '藕', 'grocery', 1200 + 100 * Math.floor(rnd() * 10));
+    forgetIngredient(a, '藕', 2500 + 100 * Math.floor(rnd() * 10));
+    const ab = merged(a, b);
+    const r = ingredientRow(ab, '藕');
+    assert.deepEqual([r.category, r.store.set], [{ id: 'c_produce', set: false }, false], `第 ${k} 组：忘掉的分类、商店回来了`);
+    // 再穿插着改、同步
+    let remote = ab;
+    for (let i = 0; i < 6; i++) {
+      const dev = i % 2 ? a : b, at = 4000 + i * 500;
+      const next = merged(dev, remote);
+      const op = pickOf([0, 1, 2, 3]);
+      if (op === 0) setIngredientCategory(next, '藕（切片）', pickOf(['c_meat', 'auto']), at);
+      else if (op === 1) setIngredientStore(next, '藕', pickOf(['s_costco', null]), at);
+      else if (op === 2) forgetIngredient(next, '藕', at);
+      else setStaple(next, '藕', rnd() < 0.5, at);
+      const local = ingLook(next);
+      remote = merged(next, remote);
+      assert.equal(ingLook(remote), local, `第 ${k} 组第 ${i} 次：推上去以后和本机的不一样`);
+      if (i % 2) a = remote; else b = remote;
+    }
+  }
+});
+
+// ---------- 「设置 → 食材」里只把营养用回自动认的、留着一个多重（第 20 步：clearIngredientNutrition 留着那一条，记上 auto）----------
+// 留着的那一条营养是空的：没有 auto 的话，较新那条空着的营养会从另一台设备从头建的那条补回来（store.js 的 blend），用户刚撤掉的每 100 g、指定又回来了。
+// 照实际的操作编（表里认得的「藕」）：自己填每 100 g、指定成表里的、填一个多重、只把营养用回自动认的、整条用回自动认的
+const LOTUS = { servings: 1, ings: [{ key: 'a', name: '藕', qty: 200, unit: 'g' }, { key: 'b', name: '藕（切片）', qty: 1, unit: '根' }, { key: 'c', name: '藕', qty: 3, unit: '节' }] };
+function lotusOp(rnd) {
+  const pickOf = a => a[Math.floor(rnd() * a.length)];
+  const refs = [findFood('土豆').id, findFood('莲藕').id];
+  return (s, at) => {
+    const x = rnd();
+    if (x < 0.25) saveIngredientFood(s, '藕', { per: { kcal: pickOf(['', '80', '99']), protein: pickOf(['', '2']), carbs: '', fat: '' } }, at);
+    else if (x < 0.4) saveIngredientFood(s, '藕', { ref: pickOf(refs) }, at);
+    else if (x < 0.65) saveIngredientFood(s, pickOf(['藕', '藕（切片）']), { grams: pickOf(['120', '150', '']), unit: pickOf(['根', '节']) }, at);
+    else if (x < 0.9) clearIngredientNutrition(s, pickOf(['藕', '藕（切片）']), at);
+    else clearIngredientFood(s, '藕', at);
+  };
+}
+function lotusMaker(rnd) {
+  const op = lotusOp(rnd);
+  return (created = [1000, 2000, 3000][Math.floor(rnd() * 3)]) => {
+    const s = ensureSeeds(blankState());
+    let at = created;
+    for (let i = 0, n = 1 + Math.floor(rnd() * 4); i < n; i++) { at += 100 * (1 + Math.floor(rnd() * 20)); op(s, at); }
+    return ensureSeeds(normalizeState(s));
+  };
+}
+const lotusLook = (s) => canon([estimateRecipe(s, LOTUS).perServing, resolveIngredient(s, '藕').source]);
+
+test('只把营养用回自动认的（留着一个多重）→ 合并：另一台设备从头填的营养、指定不补回来；之后再填的照常算', () => {
+  const dev = () => ensureSeeds(blankState());
+  const b = dev();
+  saveIngredientFood(b, '藕', { per: { kcal: '99' } }, 1000);
+  const a = dev();
+  saveIngredientFood(a, '藕', { per: { kcal: '80' } }, 2000);
+  saveIngredientFood(a, '藕', { grams: '150', unit: '根' }, 2100);
+  clearIngredientNutrition(a, '藕', 2200);
+  assert.equal(a.data.foods[foodId('藕')].auto, true);
+  const ab = merged(a, b), f = ab.data.foods[foodId('藕')];
+  assert.deepEqual([resolveIngredient(ab, '藕').source, f.per.kcal, f.ref, f.grams.根, f.auto], ['table', null, null, 150, true], '撤掉的没回来，一个多重留着');
+  assert.equal(canon(merged(b, a)), canon(ab));
+  assert.equal(canon(merged(ab, b)), canon(ab));
+  // 另一台设备上的「指定成…」也一样不补
+  const c = dev();
+  saveIngredientFood(c, '藕', { ref: findFood('土豆').id, grams: '90', unit: '节' }, 1500);
+  const ac = merged(a, c);
+  assert.deepEqual([resolveIngredient(ac, '藕').source, ac.data.foods[foodId('藕')].grams], ['table', { 根: 150, 节: 90 }], '一个多重两边都留');
+  // 之后再填：不再是 auto，照常
+  saveIngredientFood(a, '藕', { per: { kcal: '70' } }, 3000);
+  assert.equal('auto' in a.data.foods[foodId('藕')], false);
+  const ab2 = merged(a, b);
+  assert.deepEqual([resolveIngredient(ab2, '藕').source, ab2.data.foods[foodId('藕')].per.kcal], ['mine', 70]);
+  // 只填一个多重不算又说了营养：auto 留着
+  clearIngredientNutrition(a, '藕', 3100);
+  saveIngredientFood(a, '藕', { grams: '160', unit: '根' }, 3200);
+  assert.equal(a.data.foods[foodId('藕')].auto, true);
+  // 较新的是另一台设备后来填的：那是后来的说法，照它的
+  const d = dev();
+  saveIngredientFood(d, '藕', { per: { kcal: '88' } }, 5000);
+  assert.equal(resolveIngredient(merged(a, d), '藕').source, 'mine');
+});
+
+test('合并 foods：只把营养用回自动认的混在随机操作里，顺序无关、重复合并结果不变、三台设备轮流同步会收敛、估算一样', () => {
+  const make = lotusMaker(prng(73));
+  for (let k = 0; k < 400; k++) {
+    const a = make(), b = make();
+    const ab = merged(a, b);
+    assert.equal(canon(ab), canon(merged(b, a)), `第 ${k} 组：merge(a,b) ≠ merge(b,a)`);
+    assert.equal(canon(merged(ab, a)), canon(ab), `第 ${k} 组：再合并 a 变了`);
+    assert.equal(canon(merged(ab, b)), canon(ab), `第 ${k} 组：再合并 b 变了`);
+  }
+  const rnd = prng(79), make3 = lotusMaker(rnd);
+  for (let k = 0; k < 200; k++) {
+    const devs = (k % 2 === 0 ? [1000, 2000, 3000] : [undefined, undefined, undefined]).map(c => make3(c));
+    let remote = null, pushes = 0, quiet = 0, rounds = 0, last = 0;
+    while (quiet < 3 && rounds < 300) {
+      rounds++;
+      const i = quiet > 0 ? (last + 1) % 3 : Math.floor(rnd() * 3);
+      last = i;
+      const next = remote ? merged(devs[i], remote) : devs[i];
+      devs[i] = next;
+      if (!remote || canon(next) !== canon(remote)) { remote = next; pushes++; quiet = 0; } else quiet++;
+    }
+    assert.ok(rounds < 300 && pushes <= 6, `第 ${k} 组：没有收敛或上传了 ${pushes} 次`);
+    for (const d of devs) assert.equal(lotusLook(d), lotusLook(remote), `第 ${k} 组：估算不一样`);
+  }
+});
+
+test('合并 foods：只把营养用回自动认的和同步穿插着来，先拉过再改的推上去以后和本机的一样（撤掉的不被补回来），最后收敛', () => {
+  const rnd = prng(83), op = lotusOp(rnd);
+  for (let k = 0; k < 200; k++) {
+    const devs = [0, 1, 2].map(() => ensureSeeds(blankState()));
+    let cloud = ensureSeeds(blankState()), at = 1000;
+    for (let step = 0; step < 12; step++) {
+      const i = Math.floor(rnd() * 3);
+      const pulled = rnd() < 0.6;
+      if (pulled) devs[i] = merged(devs[i], cloud);
+      at += 100;
+      op(devs[i], at);
+      const mine = lotusLook(devs[i]);
+      cloud = devs[i] = merged(devs[i], cloud);
+      if (pulled) assert.equal(lotusLook(cloud), mine, `第 ${k} 组第 ${step} 步：刚做的被合并改了`);
+    }
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 3; i++) cloud = devs[i] = merged(devs[i], cloud);
+    for (const d of devs) assert.equal(canon(d), canon(cloud), `第 ${k} 组：没有收敛`);
   }
 });

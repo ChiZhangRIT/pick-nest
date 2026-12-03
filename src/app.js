@@ -12,7 +12,7 @@
 //           #/recipes → recipes（「食谱」）；#/r/<recipeId> → recipe（一道食谱，id；不在了由页面自己回「食谱」）；
 //           #/r/new → recipeEdit（新建，sub 'new'；AI 导入打开的是 #/r/new?ai=<记号>，编辑页拿了结果就换回 #/r/new）；#/r/<recipeId>/edit → recipeEdit（改，id）；
 //           #/calendar（以前的 #/plan 照样认）→ plan（「日历」，第 13 步以前叫「计划」：一天 / 一周 / 一个月，计划的菜和吃了什么；新打开是今天的日视图，看法、看到哪一天哪一周页面自己记着，不放地址里）；
-//           #/settings → settings（sub null）；#/settings/stores、/categories、/sync、/data、/goals、/ai → settings（sub 'stores' | 'categories' | 'sync' | 'data' | 'goals' | 'ai'）；
+//           #/settings → settings（sub null）；#/settings/stores、/categories、/sync、/data、/goals、/ai、/ingredients → settings（sub 'stores' | 'categories' | 'sync' | 'data' | 'goals' | 'ai' | 'ingredients'）；
 //           #/deleted → deleted（最近删除，从设置首页「数据」那一组进去）；不认识的地址 → lists
 //           pane: 'main'（一栏）| 'list'（双栏左）| 'detail'（双栏右）；selected: 双栏时右栏正在看的清单 / 商店的 id（左栏高亮那一行）
 //   数据变了：页面返回了 onChange 就只调 onChange(info)，页面自己更新（清单页、一家店、搜索、设置 → 多设备同步这样做：输入框不能被打断，勾选的节奏要跨重画记着；
@@ -114,7 +114,7 @@ import * as plan from './views/plan.js';
 import { liveRecipe, recipeName } from './core/recipes.js';
 
 const VIEWS = { lists, list, stores, store, search, recipes, recipe, recipeEdit, plan, settings, deleted };
-const SETTINGS_SUBS = ['stores', 'categories', 'sync', 'data', 'goals', 'ai'];
+const SETTINGS_SUBS = ['stores', 'categories', 'sync', 'data', 'goals', 'ai', 'ingredients'];
 const THEME_COLOR = { light: '#f6f5f0', dark: '#121412' };          // 和 styles.css 的 --bg 一样：状态栏和页面连成一片
 const ID_PREFIX = { lists: 'l_', items: 'i_', stores: 's_', categories: 'c_', memory: 'm_', recipes: 'r_', plan: 'p_', foods: 'f_', log: 'e_' };
 
@@ -243,7 +243,7 @@ function back(fallback = '/') {
 }
 // 返回按钮写真的会回到的那一页：有上一页时 back() 是后退，从「商店」点「管理商店」、从首页的同步标签进来的，回到的不是「设置」。
 // 子页面的名字和设置首页那一行一样（「多设备同步」「备份与恢复」）
-const SUB_TITLE = { stores: 'set.stores', categories: 'set.categories', sync: 'set.sync', data: 'set.data', goals: 'log.goals', ai: 'ai.title' };
+const SUB_TITLE = { stores: 'set.stores', categories: 'set.categories', sync: 'set.sync', data: 'set.data', goals: 'log.goals', ai: 'ai.title', ingredients: 'ing.title' };
 function pageTitle(r) {
   if (r.name === 'lists') return t('nav.lists');
   if (r.name === 'stores') return t('nav.stores');

@@ -6,7 +6,7 @@ import { itemId, normName, writeRecord, deletedRecord, boughtAfter, ITEM_STATUS 
 import { own, isObj, str } from './util.js';
 import { parseQuickAdd, readQty, qtyLabel, QTY_MAX } from './parse.js';
 import { catalogCategory } from './catalog.js';
-import { memoryOf, usualStore, recordUse, recordPurchase, unrecordPurchase, recordPrefs } from './memory.js';
+import { memoryOf, recordUse, recordPurchase, unrecordPurchase, recordPrefs, categoryChoice, storeChoice, autoNames } from './memory.js';
 
 /** @typedef {import('./store.js').State} State */
 /** @typedef {import('./store.js').Item} Item */
@@ -45,18 +45,22 @@ export function categoryFits(state, id, kind) {
 
 /**
  * 新加（或恢复）一样东西时的默认值，见 docs/DATA_MODEL.md 的表：
- *   商店：常去的商店 → 清单的默认商店（没删除、没归档）→ 未指定
+ *   商店：这一样自己指定的常去的商店（第 20 步）→ 按买过的次数常去的商店 → 清单的默认商店（没删除、没归档）→ 未指定
  *   分类：记住的分类（改成过「未分类」的就是未分类）→ 这条记录上次的分类（恢复时）→ 内置对照（只给食材清单）→ 未分类；都要能给这种清单用
  *   单位：记住的单位 → 这条记录上次的单位 → 空（输入里写了单位由调用的地方优先用）
+ * 分类、商店按「一样食材」查（memory.js 的 categoryChoice / storeChoice：canonical 那一条 → 写的名字自己那一条），单位按写的名字
  * @param {State} state @param {List} list @param {string} name @param {Item | null} [prev]
  */
 export function defaultsFor(state, list, name, prev = null) {
-  const mem = memoryOf(state, name);
-  const storeId = usualStore(state, mem) || (pickableStore(state, list.defaultStoreId) ? list.defaultStoreId : null);
+  const storeId = storeChoice(state, name).id || (pickableStore(state, list.defaultStoreId) ? list.defaultStoreId : null);
   const fits = (/** @type {unknown} */ id) => (categoryFits(state, id, list.kind) ? /** @type {string} */ (id) : null);
   // 改成过「未分类」也算记住了（categorySet）：不然下次又按对照表猜回那个分错的分类
-  const chosenNone = !!(mem && mem.categorySet && mem.categoryId == null);
-  const categoryId = chosenNone ? null : fits(mem && mem.categoryId) || fits(prev && prev.categoryId) || catalogCategory(state, name, list.kind) || null;
+  const cat = categoryChoice(state, name);
+  const chosenNone = cat.set && cat.id == null;
+  // 自动的先按 canonical 的名字认，认不出再按写的名字、写的名字括号前面那段（memory.js 的 autoNames：「藕（切片）」按「藕」认）
+  const auto = () => { for (const n of autoNames(state, name)) { const c = catalogCategory(state, n, list.kind); if (c) return c; } return null; };
+  const categoryId = chosenNone ? null : fits(cat.id) || fits(prev && prev.categoryId) || auto() || null;
+  const mem = memoryOf(state, name);
   const unit = (mem && mem.unit) || (prev && prev.unit) || '';
   return { storeId, categoryId, unit };
 }

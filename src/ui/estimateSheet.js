@@ -9,6 +9,7 @@
 //   写的是食材对上的那个别名（nutrition.js 的 foodAlias：写「马铃薯」就是「马铃薯」，不是这一样的第一个名字「土豆」——台湾的土豆是花生），
 //   对不上的繁体界面先用台湾的说法。
 // 估算拿去用的（「用手动的」）先过 usableEstimate：一整道（没写几人份）、算进去的只有水和盐、超过一份上限的不给抄。
+// 第 20 步：每一样的名字点了打开这一样食材的面板（ui/ingredientSheet.js，「设置 → 食材」里的那一个）；食谱页打开的一样一样的先后和食谱页一样。
 import { h } from './dom.js';
 import { t, getLang, listJoin } from '../i18n.js';
 import { field, showErr, discardGuard, onEnter } from './form.js';
@@ -17,9 +18,10 @@ import { estimateRecipe, ingredientRecord, saveIngredientFood, clearIngredientFo
 import { searchTable, nameHead, unitKey, asksWeight, isWeightUnit, foodAlias } from '../core/nutrition.js';
 import { NUTRITION_SOURCE } from '../data/nutrition.js';
 import { foodOf } from '../core/foods.js';
-import { liveRecipe } from '../core/recipes.js';
+import { liveRecipe, orderedIngredients } from '../core/recipes.js';
 import { formatQty, qtyLabel } from '../core/parse.js';
 import { toTraditional } from '../core/hanzi.js';
+import { ingredientSheet } from './ingredientSheet.js';
 import { NUTRIENTS } from '../core/store.js';
 
 const FIELD = { kcal: 'log.kcalField', protein: 'log.proteinField', carbs: 'log.carbsField', fat: 'log.fatField' };
@@ -66,13 +68,22 @@ const nutrientNames = (keys) => listJoin(keys.map(k => t(k === 'kcal' ? 'log.kca
  */
 export function estimateSheet(ctx, { recipeId = null, recipe = null, editing = false } = {}) {
   const lang = ctx.lang();
-  const current = () => (recipe ? recipe() : liveRecipe(ctx.state, recipeId));
+  // 食谱页打开的：一样一样的先后和食谱页一样（orderedIngredients：没手动排过的按现在的分类）；编辑页打开的照编辑页现在的几行
+  const current = () => { if (recipe) return recipe(); const r = liveRecipe(ctx.state, recipeId); return r && { ...r, ings: orderedIngredients(ctx.state, r) }; };
   const box = h('div.est');
   let open = true;
+  /** @type {{ refresh: () => void, isOpen: () => boolean } | null} 从这里打开的一样食材的面板（打开它的页面不知道它：这里转一下 refresh） */
+  let child = null;
+  // 它关上时焦点回到这一样的名字：明细跟着改过的重画了，原来那个按钮不在了（这一样还可能从「没算进去」挪到了「算进去的」）
+  const refocus = (/** @type {string} */ fid) => { const el = open ? box.querySelector(`[data-fid="${fid}"]`) : null; if (el && document.activeElement !== el) el.focus(); };
 
   /** @param {any} l */
   function lineRow(l) {
-    const head = h('div.est-line-top', null, h('span.est-name', null, l.name), l.qty != null ? h('span.est-qty', null, qtyLabel(l.qty, l.unit)) : null,
+    // 名字点了打开这一样食材的面板（ui/ingredientSheet.js：分类、营养、一个多重……）；面板里改了的，这里跟着重画
+    const head = h('div.est-line-top', null,
+      h('button.est-name.est-name-btn', { type: 'button', 'aria-haspopup': 'dialog', 'aria-label': t('ing.open', { name: l.name }), dataset: { fid: 'est-name-' + l.key },
+        onclick: () => { child = ingredientSheet(ctx, l.name, { onChange: refresh, onClose: () => refocus('est-name-' + l.key) }); } }, l.name),
+      l.qty != null ? h('span.est-qty', null, qtyLabel(l.qty, l.unit)) : null,
       l.status === 'ok' && l.nutrition && l.nutrition.kcal != null ? h('span.est-kcal', null, kcalText(l.nutrition.kcal, true)) : null);
     /** @type {string[]} */
     const why = [];
@@ -135,6 +146,7 @@ export function estimateSheet(ctx, { recipeId = null, recipe = null, editing = f
     draw();
     const el = fid ? box.querySelector(`[data-fid="${fid}"]`) : null;
     if (el) el.focus({ preventScroll: true });
+    if (child && child.isOpen()) child.refresh();
   }
   const s = ctx.sheet(box, { title: t('est.title'), cls: 'est-sheet', onClose: () => { open = false; } });
   draw();
@@ -173,12 +185,16 @@ export function pickSheet(ctx, line, done) {
   return s;
 }
 
-/** 「自己填」：每 100 g 的营养（四样都能不填）、一{unit}多重（单位不是克、毫升这种通用的才问）；存进 foods @param {any} ctx @param {any} line @param {() => void} done */
-export function ownSheet(ctx, line, done) {
+/**
+ * 「自己填」：每 100 g 的营养（四样都能不填）、一{unit}多重（单位不是克、毫升这种通用的才问）；存进 foods。
+ * weight: false（「设置 → 食材」的面板打开的：一个多重在那里另有一块，几个单位一起改）只填营养
+ * @param {any} ctx @param {any} line @param {() => void} done @param {{ weight?: boolean }} [opts]
+ */
+export function ownSheet(ctx, line, done, { weight = true } = {}) {
   const lang = ctx.lang();
   const name = nameHead(line.name);
   const mine = line.mine, base = line.food;
-  const ask = asksWeight(line.unit), k = unitKey(line.unit);
+  const ask = weight && asksWeight(line.unit), k = unitKey(line.unit);
   /** @type {Record<string, any>} */
   const rows = {}, ins = {};
   const num = (/** @type {any} */ v) => (v == null ? '' : formatQty(v));

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { ensureSeeds, blankState, normalizeRecord, normalizeState, mergeStates, canon, deletedRecord, normalizeTags, itemId } from '../src/core/store.js';
 import { saveRecipe, searchRecipes, addTag, removeTag, hasTag, usedTags, tagChoices, matchesTags, recipeTags, RECIPE_TAG_PRESETS,
   tagLabel, recipeTagLabels, presetTagKey, tagId, tagOverview, checkTagRename, renameTag, deleteTag, setTagHidden, isTagHidden, hiddenTagKey,
-  ingredientGroup, sortIngredients, placeIngredients, ING_GROUPS, duplicateOf, mergeIngredient,
+  ingredientGroup, sortIngredients, placeIngredients, orderedIngredients, ING_GROUPS, duplicateOf, mergeIngredient,
   ingredientNames, replacePreview, replaceIngredient, replaceDuplicates, liveRecipe } from '../src/core/recipes.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -431,18 +431,49 @@ test('保存时放好「加一样」新写的（place）：没排过的整张按
   assert.equal(s.data.recipes[r.id].ordered, true);
 });
 
-test('已经存过的食谱（第 11 步以前存的没有 ordered，可能是以前用 ↑↓ 排好的）：「加一样」写的保存时只放进它那一组的最后，原来的几行不挪', () => {
+test('第 20 步：没手动排过的（第 11 步以前存的、没有 ordered 的也是）显示时按现在的分类排、编辑页保存时整张排好再存；手动排过的照存的，新加的只放进那一组的最后', () => {
   const s = seeded();
   recipe(s, 'r_old', { name: '可乐鸡翅', ings: [{ key: 'g_1', name: '生抽' }, { key: 'g_2', name: '料酒' }, { key: 'g_3', name: '鸡翅' }, { key: 'g_4', name: '可乐' }] });
   assert.equal('ordered' in s.data.recipes.r_old, false);
-  const rows = [...s.data.recipes.r_old.ings.map(g => ({ ...g })), { key: 'g_5', name: '姜' }];
+  assert.deepEqual(names(orderedIngredients(s, s.data.recipes.r_old)), ['鸡翅', '生抽', '料酒', '可乐'], '显示的顺序：肉类在前');
+  assert.deepEqual(names(s.data.recipes.r_old.ings), ['生抽', '料酒', '鸡翅', '可乐'], '存的顺序到下次保存前不改');
+  // 编辑页打开的就是排好的几行，「加一样」的姜接在最后；保存时整张排（存过的也是）
+  const rows = [...orderedIngredients(s, s.data.recipes.r_old).map(g => ({ ...g })), { key: 'g_5', name: '姜' }];
   const r = saveRecipe(s, 'r_old', { name: '可乐鸡翅', ordered: false, ings: rows, place: ['g_5'] }, now());
   assert.ok(r.ok);
-  assert.deepEqual(names(s.data.recipes.r_old.ings), ['生抽', '料酒', '鸡翅', '姜', '可乐'], '姜放进蔬果（鸡翅后面），生抽、料酒不挪到后面去');
+  assert.deepEqual(names(s.data.recipes.r_old.ings), ['鸡翅', '姜', '生抽', '料酒', '可乐']);
   assert.equal('ordered' in s.data.recipes.r_old, false, '没手动排过：还是没有 ordered');
-  // 新建的照旧整张排（还没有「原来的几行」）
-  const made = saveRecipe(s, null, { name: '新的', ings: [{ key: 'g_1', name: '生抽' }, { key: 'g_2', name: '鸡翅' }], place: ['g_1', 'g_2'] }, now());
-  assert.deepEqual(names(s.data.recipes[made.id].ings), ['鸡翅', '生抽']);
+  // 没新加东西、只改了一行的名字（place 是空的）：照样整张排
+  saveRecipe(s, 'r_old', { name: '可乐鸡翅', ings: s.data.recipes.r_old.ings.map(g => (g.key === 'g_4' ? { ...g, name: '五花肉' } : { ...g })), place: [] }, now());
+  assert.deepEqual(names(s.data.recipes.r_old.ings), ['鸡翅', '五花肉', '姜', '生抽', '料酒']);
+  // 手动排过的：显示照存的；「加一样」的只放进它那一组的最后
+  recipe(s, 'r_man', { name: '手排的', ordered: true, ings: [{ key: 'g_1', name: '生抽' }, { key: 'g_2', name: '鸡翅' }] });
+  assert.deepEqual(names(orderedIngredients(s, s.data.recipes.r_man)), ['生抽', '鸡翅']);
+  saveRecipe(s, 'r_man', { name: '手排的', ings: [...s.data.recipes.r_man.ings.map(g => ({ ...g })), { key: 'g_3', name: '料酒' }], place: ['g_3'] }, now());
+  assert.deepEqual(names(s.data.recipes.r_man.ings), ['生抽', '料酒', '鸡翅']);
+  assert.equal(s.data.recipes.r_man.ordered, true);
+});
+
+test('第 20 步：清单上、「设置 → 食材」里改了分类，没手动排过的食谱马上跟着重排（藕改成蔬果），手动排过的不动；改的分类按食材的键记，带说明的写法也算', () => {
+  const s = seeded();
+  recipe(s, 'r_1', { name: '藕夹', ings: [{ key: 'g_1', name: '藕' }, { key: 'g_2', name: '猪肉末' }, { key: 'g_3', name: '生抽' }, { key: 'g_4', name: '小葱' }] });
+  recipe(s, 'r_2', { name: '手排的', ordered: true, ings: [{ key: 'g_1', name: '藕（切片）' }, { key: 'g_2', name: '猪肉末' }] });
+  s.data.categories.c_custom = normalizeRecord('categories', { id: 'c_custom', name: '自己的', kind: 'grocery', order: 99, updatedAt: T0 });
+  const before = names(orderedIngredients(s, s.data.recipes.r_1));
+  // 清单上把藕改到了「冷冻」（其他）
+  addFromInput(s, 'l_groceries', '藕', now());
+  editItem(s, itemId(s, 'l_groceries', '藕'), { categoryId: 'c_frozen' }, now());
+  assert.equal(ingredientGroup(s, '藕'), 'other');
+  assert.deepEqual(names(orderedIngredients(s, s.data.recipes.r_1)), ['猪肉末', '小葱', '生抽', '藕']);
+  // 改成蔬果：马上到肉的后面；「藕（切片）」是同一样（食材的键）
+  editItem(s, itemId(s, 'l_groceries', '藕'), { categoryId: 'c_produce' }, now());
+  assert.deepEqual(names(orderedIngredients(s, s.data.recipes.r_1)), ['猪肉末', '藕', '小葱', '生抽']);
+  assert.equal(ingredientGroup(s, '藕（切片）'), 'produce');
+  assert.deepEqual(names(orderedIngredients(s, s.data.recipes.r_2)), ['藕（切片）', '猪肉末'], '手动排过的不动');
+  // 自己加的分类不知道算哪一组：照自动的
+  editItem(s, itemId(s, 'l_groceries', '藕'), { categoryId: 'c_custom' }, now());
+  assert.equal(ingredientGroup(s, '藕'), 'produce', '对照表补上了「藕」');
+  assert.ok(before.length === 4);
 });
 
 // ---------- 重复的食材 ----------

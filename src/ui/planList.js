@@ -13,6 +13,7 @@ import { planLines, generateList } from '../core/plan.js';
 import { groceryLists, defaultTarget } from '../core/recipes.js';
 import { qtyLabel } from '../core/parse.js';
 import { listName, normName, hash64 } from '../core/store.js';
+import { canonicalKey } from '../core/memory.js';
 import { isDay, weekdayName, fmtPlanDay, dayDiff } from '../core/dates.js';
 
 /** planListSheet(ctx, { from, to })：打开面板（from / to 是一开始的那一周） */
@@ -21,7 +22,7 @@ export function planListSheet(ctx, { from, to }) {
   const lists = groceryLists(ctx.state);
   let target = defaultTarget(ctx.state);
   const checked = new Map();          // 行的 key → 勾没勾（没碰过的按默认）
-  const staples = new Map();          // normName → { name, on }（这次标 / 取消的）
+  const staples = new Map();          // 食材的键（canonicalKey）→ { name, on }（这次标 / 取消的；常备品按这一样食材记）
 
   const fromIn = h('input.f-in', { type: 'date', value: from, min: '2000-01-01', max: '2999-12-31', dataset: { fid: 'pl-from' }, onchange: () => draw(), oninput: () => draw() });
   const toIn = h('input.f-in', { type: 'date', value: to, min: '2000-01-01', max: '2999-12-31', dataset: { fid: 'pl-to' }, onchange: () => draw(), oninput: () => draw() });
@@ -44,7 +45,7 @@ export function planListSheet(ctx, { from, to }) {
   const current = () => (rangeOk() ? planLines(ctx.state, range().from, range().to, { listId: target }) : { lines: [], dishes: [], skipped: [] });
   /** 现在画着的几行（每次 draw 算一遍；勾一下只数这几行，不重算） */
   let shown = /** @type {ReturnType<typeof current>} */ ({ lines: [], dishes: [], skipped: [] });
-  const stapleOf = (ln) => { const x = staples.get(normName(ln.name)); return x ? x.on : ln.staple; };
+  const stapleOf = (ln) => { const x = staples.get(canonicalKey(ctx.state, ln.name)); return x ? x.on : ln.staple; };
   const isOn = (ln) => (checked.has(ln.key) ? checked.get(ln.key) : ln.checked);
   /**
    * 来自哪几道：「红烧肉（周一）、咖喱（周三）」；同一道做了几天的写在一起「燕麦粥（周一、周五）」（不然窄屏上折成好几行）。
@@ -71,10 +72,10 @@ export function planListSheet(ctx, { from, to }) {
     const chip = h('button.chip.atl-staple', { type: 'button', 'aria-label': t('rcp.atlStapleOn', { name: ln.name }), 'aria-pressed': String(stapleOf(ln)),
       dataset: { fid: 'pl-st-' + hash64(ln.key) },
       onclick: () => {
-        const on = !stapleOf(ln), key = normName(ln.name);
+        const on = !stapleOf(ln), key = canonicalKey(ctx.state, ln.name);
         staples.set(key, { name: ln.name, on });
         // 和「加到清单」一样：标成常备品 = 家里有，同名的几行一起先不勾；取消了照默认勾回来（已经在清单上的、还没买过的、不是可选的）
-        for (const x of shown.lines) if (normName(x.name) === key) checked.set(x.key, !on && (x.added || (!x.optional && !x.bought)));
+        for (const x of shown.lines) if (canonicalKey(ctx.state, x.name) === key) checked.set(x.key, !on && (x.added || (!x.optional && !x.bought)));
         draw();
       } }, t('rcp.staple'));
     return h('li.atl-row', null,

@@ -148,7 +148,7 @@ test('一道食谱：名字、几人份、来源链接（新标签页）、食�
     const src = byCls(main, 'rcp-source');
     assert.deepEqual([src.tag, src.attrs.href, src.attrs.target, src.attrs.rel], ['a', 'https://example.com/r1', '_blank', 'noopener noreferrer']);
     assert.deepEqual(allCls(main, 'rcp-ing').map(r => [byCls(r, 'rcp-ing-name').textContent, byCls(r, 'rcp-ing-qty').textContent, byCls(r, 'rcp-ing-note')?.textContent ?? '']),
-      [['五花肉', '500 g', '带皮'], ['洋葱', '1 个', ''], ['生抽常备品', '2 勺', ''], ['香菜可选', '', ''], ['盐', '', '适量']]);
+      [['五花肉', '500 g', '带皮'], ['洋葱', '1 个', ''], ['香菜可选', '', ''], ['生抽常备品', '2 勺', ''], ['盐', '', '适量']], '没手动排过的按现在的分类排（第 20 步）');
     assert.deepEqual(allCls(main, 'rcp-prose').map(x => x.textContent), ['切块\n炖', '别糊锅']);
     assert.ok(fid(main, 'rcp-plan'), '「加到计划」在「加到清单」旁边（面板的测试在 planView.test.mjs）');
     fid(main, 'rcp-edit').click();
@@ -198,25 +198,26 @@ test('加到清单：常备品、可选的默认不勾，清单上已有的写�
     assert.equal(sh.opts.title, '红烧肉');
     const rows = () => allCls(sh.el, 'atl-row').map(r => [byCls(r, 'atl-name').textContent, byCls(r, 'atl-box').checked, byCls(r, 'atl-qty').textContent,
       byCls(r, 'atl-have').hidden ? '' : byCls(r, 'atl-have').textContent, byCls(r, 'atl-staple').attrs['aria-pressed']]);
+    // 先后和食谱页一样（第 20 步：没手动排过的按现在的分类，香菜在生抽前面）
     assert.deepEqual(rows(), [
       ['五花肉', true, '500 g', '', 'false'],
       ['洋葱', true, '1 个', '清单上已有 2 个', 'false'],
-      ['生抽', false, '2 勺', '', 'true'],
       ['香菜可选', false, '', '', 'false'],
+      ['生抽', false, '2 勺', '', 'true'],
       ['盐', true, '', '', 'false'],
     ]);
     assert.equal(fid(sh.el, 'atl-list').value, L, '默认加到「食材」');
     assert.equal(fid(sh.el, 'atl-go').textContent, '加到清单（3 样）');
     // 多一人份：2 → 3
     find(sh.el, el => el.tag === 'button' && el.attrs['aria-label'] === '多一人份').click();
-    assert.deepEqual(rows().map(r => r[2]), ['750 g', '1.5 个', '3 勺', '', '']);
+    assert.deepEqual(rows().map(r => r[2]), ['750 g', '1.5 个', '', '3 勺', '']);
     // 盐标成常备品：取消勾
     const saltRow = allCls(sh.el, 'atl-row')[4];
     byCls(saltRow, 'atl-staple').click();
     assert.deepEqual(rows()[4], ['盐', false, '', '', 'true']);
     assert.equal(fid(sh.el, 'atl-go').textContent, '加到清单（2 样）');
     // 自己勾上香菜
-    const box = byCls(allCls(sh.el, 'atl-row')[3], 'atl-box');
+    const box = byCls(allCls(sh.el, 'atl-row')[2], 'atl-box');
     box.checked = true; await box.fire('change');
     fid(sh.el, 'atl-go').click();
     assert.equal(sh.open, false);
@@ -249,7 +250,7 @@ test('加到清单：这道菜已经加过的写出来、默认不勾（再打�
     fid(env.main, 'rcp-add').click();
     let sh = env.sheet();
     const rows = () => allCls(sh.el, 'atl-row').map(r => [byCls(r, 'atl-name').textContent, byCls(r, 'atl-box').checked, byCls(r, 'atl-have').hidden ? '' : byCls(r, 'atl-have').textContent]);
-    assert.deepEqual(rows(), [['五花肉', false, '这道菜已经加过 500 g'], ['洋葱', false, '这道菜已经加过 1 个'], ['生抽', false, ''], ['香菜可选', false, ''], ['盐', false, '这道菜已经加过']]);
+    assert.deepEqual(rows(), [['五花肉', false, '这道菜已经加过 500 g'], ['洋葱', false, '这道菜已经加过 1 个'], ['香菜可选', false, ''], ['生抽', false, ''], ['盐', false, '这道菜已经加过']]);
     assert.equal(byCls(sh.el, 'atl-again').hidden, false, '说一句：勾上就是再加一份');
     assert.deepEqual([fid(sh.el, 'atl-go').textContent, fid(sh.el, 'atl-go').attrs['aria-disabled']], ['加到清单（0 样）', 'true']);
     const box = byCls(allCls(sh.el, 'atl-row')[0], 'atl-box');
@@ -444,7 +445,7 @@ test('编辑食谱：改了没保存——「取消」先问（焦点给继续�
     const id = env.ids.hsr, k = editView.DRAFT_PREFIX + id;
     let main = env.mount(editView, { name: 'recipeEdit', id }, { storage });
     assert.equal(main.querySelector('h1').textContent, '编辑食谱');
-    assert.deepEqual(allCls(main, 're-row').map(r => byCls(r, 're-name').value), ['五花肉', '洋葱', '生抽', '香菜', '盐']);
+    assert.deepEqual(allCls(main, 're-row').map(r => byCls(r, 're-name').value), ['五花肉', '洋葱', '香菜', '生抽', '盐'], '一打开就按现在的分类排（和食谱页一样）');
     assert.equal(fid(main, 're-sv').value, '2');
     await type(fid(main, 're-name'), '红烧肉（少糖）');
     env.answer = false;
@@ -527,11 +528,11 @@ test('编辑食谱：删掉写过东西的一行给 10 秒「撤销」，放回�
     const names = () => allCls(main, 're-row').map(r => byCls(r, 're-name').value);
     const gone = allCls(main, 're-row')[1].dataset.key;
     byCls(allCls(main, 're-row')[1], 're-del').click();
-    assert.deepEqual(names(), ['五花肉', '生抽', '香菜', '盐']);
+    assert.deepEqual(names(), ['五花肉', '香菜', '生抽', '盐']);
     const tst = env.toasts.at(-1);
     assert.deepEqual([tst.msg, tst.ms, tst.action.label], ['删掉了「洋葱」', 10000, '撤销']);
     tst.action.run();
-    assert.deepEqual(names(), ['五花肉', '洋葱', '生抽', '香菜', '盐'], '放回原来的位置');
+    assert.deepEqual(names(), ['五花肉', '洋葱', '香菜', '生抽', '盐'], '放回原来的位置');
     assert.equal(document.activeElement, fid(main, 're-del-' + gone));
     tst.action.run();
     assert.equal(names().length, 5, '再点一次不会多出一行');
@@ -1104,7 +1105,9 @@ test('编辑食谱：「按类别重新排」整张按组排；↑↓ 排过以�
   try {
     let main = env.mount(editView, { name: 'recipeEdit', id: env.ids.hsr }, { storage: env.storage });
     const rowNames = () => allCls(env.main, 're-row').map(r => byCls(r, 're-name').value);
-    assert.deepEqual(rowNames(), ['五花肉', '洋葱', '生抽', '香菜', '盐'], '以前存的顺序不动');
+    assert.deepEqual(rowNames(), ['五花肉', '洋葱', '香菜', '生抽', '盐'], '没手动排过的一打开就按现在的分类排（第 20 步；存的还是以前的顺序）');
+    assert.deepEqual(liveRecipe(S(), env.ids.hsr).ings.map(g => g.name), ['五花肉', '洋葱', '生抽', '香菜', '盐']);
+    assert.equal(env.guard(), false, '打开时排了不算修改');
     fid(main, 're-sort').click();
     assert.deepEqual(rowNames(), ['五花肉', '洋葱', '香菜', '生抽', '盐']);
     assert.equal(document.activeElement, fid(main, 're-sort'));
@@ -1159,7 +1162,7 @@ test('编辑食谱：手动加的这道菜里已经有 → 那一行下面提醒
     assert.equal(document.activeElement, fid(main, 're-qty-' + soy), '焦点给合并到的那一行的数量');
     assert.equal(env.toasts.at(-1).msg, '已合并到「生抽」');
     env.toasts.at(-1).action.run();
-    assert.deepEqual(rows().slice(2), [['生抽', '2', '勺'], ['香菜', '', ''], ['盐', '', ''], ['生抽', '1', '勺']], '撤销：两行都回来，原样');
+    assert.deepEqual(rows().slice(2), [['香菜', '', ''], ['生抽', '2', '勺'], ['盐', '', ''], ['生抽', '1', '勺']], '撤销：两行都回来，原样');
     assert.ok(!byCls(allCls(main, 're-row').at(-1), 're-dup-msg'), '撤销回来的不再提醒');
     // 「仍然加一行」：腌料、调味各一份盐
     fid(main, 're-add').click();
@@ -1205,6 +1208,6 @@ test('粘贴食材：这道菜里已经有的、这次贴的上面已经有的�
     fid(sh.el, 'paste-go').click();
     assert.equal(sh.open, false);
     const names = allCls(main, 're-row').map(r => byCls(r, 're-name').value);
-    assert.deepEqual(names, ['五花肉', '洋葱', '生抽', '香菜', '盐', '老抽', '蚝油', '冰糖', '蚝油'], '已经存过的食谱：原来的几行不挪（香菜还在生抽后面），粘贴的放进各自那一组的最后');
+    assert.deepEqual(names, ['五花肉', '洋葱', '香菜', '生抽', '盐', '老抽', '蚝油', '冰糖', '蚝油'], '没手动排过的整张按类别排（第 20 步起存过的也是），粘贴的接在各自那一组里');
   } finally { env.done(); }
 });
