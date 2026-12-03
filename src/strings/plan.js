@@ -1,4 +1,4 @@
-// 计划（第二版）：「计划」页（一周 / 一个月）、加一道菜 / 改一道菜的面板、「生成购物清单」的面板（plan.err.* 是 core/plan.js 的 validateEntry 返回的键）。
+// 计划（第二版）：「计划」页（第 18 步起是「日历」的日 / 周 / 月）、加一道菜 / 改一道菜的面板、「生成购物清单」的面板（plan.err.* 是 core/plan.js 的 validateEntry 返回的键）。
 // 繁體（台灣）用台灣用語（計畫、早餐、點心、新增、刪除、產生……）。
 // 英文单复数：en(一个, 多个)，{n} 和别的 {x} 都换（i18n 测试用示例变量查得到的只有 n、name 这些，所以函数文案里的日子、菜名也叫 {name}）
 const en = (one, many) => (v) => (Number(v.n) === 1 ? one : many).replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? String(v[k]) : m));
@@ -7,8 +7,10 @@ export const STRINGS = {
   'zh-Hans': {
     'plan.untitled': '没写菜名',
     'plan.meal.breakfast': '早饭', 'plan.meal.lunch': '午饭', 'plan.meal.dinner': '晚饭', 'plan.meal.snack': '加餐',
-    'plan.view': '看法', 'plan.week': '按周', 'plan.month': '按月',
+    'plan.view': '看法', 'plan.day': '日', 'plan.week': '周', 'plan.month': '月',
+    'plan.prevDay': '前一天', 'plan.nextDay': '后一天',
     'plan.prevWeek': '上一周', 'plan.nextWeek': '下一周', 'plan.prevMonth': '上个月', 'plan.nextMonth': '下个月', 'plan.today': '今天',
+    'plan.planned': '计划的', 'plan.planDish': '安排一道菜',
     'plan.addTo': '给 {date} 加一道菜', 'plan.empty': '还没安排', 'plan.dishesN': '{n} 道菜', 'plan.cellN': '{name}，{n} 道菜',
     'plan.generate': '生成购物清单',
     // 加一道菜 / 改一道菜
@@ -36,8 +38,10 @@ export const STRINGS = {
   'zh-Hant-TW': {
     'plan.untitled': '沒寫菜名',
     'plan.meal.breakfast': '早餐', 'plan.meal.lunch': '午餐', 'plan.meal.dinner': '晚餐', 'plan.meal.snack': '點心',
-    'plan.view': '檢視方式', 'plan.week': '按週', 'plan.month': '按月',
+    'plan.view': '檢視方式', 'plan.day': '日', 'plan.week': '週', 'plan.month': '月',
+    'plan.prevDay': '前一天', 'plan.nextDay': '後一天',
     'plan.prevWeek': '上一週', 'plan.nextWeek': '下一週', 'plan.prevMonth': '上個月', 'plan.nextMonth': '下個月', 'plan.today': '今天',
+    'plan.planned': '計畫的', 'plan.planDish': '安排一道菜',
     'plan.addTo': '為 {date} 加一道菜', 'plan.empty': '還沒安排', 'plan.dishesN': '{n} 道菜', 'plan.cellN': '{name}，{n} 道菜',
     'plan.generate': '產生購物清單',
     'plan.addDish': '加一道菜', 'plan.dish': '菜', 'plan.dishPh': '搜尋食譜，或直接寫一句', 'plan.dishHelp': '不選食譜，就記下你寫的這句（例如「外食」）。',
@@ -63,8 +67,10 @@ export const STRINGS = {
   en: {
     'plan.untitled': 'Untitled',
     'plan.meal.breakfast': 'Breakfast', 'plan.meal.lunch': 'Lunch', 'plan.meal.dinner': 'Dinner', 'plan.meal.snack': 'Snack',
-    'plan.view': 'View', 'plan.week': 'Week', 'plan.month': 'Month',
+    'plan.view': 'View', 'plan.day': 'Day', 'plan.week': 'Week', 'plan.month': 'Month',
+    'plan.prevDay': 'Previous day', 'plan.nextDay': 'Next day',
     'plan.prevWeek': 'Previous week', 'plan.nextWeek': 'Next week', 'plan.prevMonth': 'Previous month', 'plan.nextMonth': 'Next month', 'plan.today': 'Today',
+    'plan.planned': 'Planned', 'plan.planDish': 'Plan a Dish',
     'plan.addTo': 'Add a dish to {date}', 'plan.empty': 'Nothing planned', 'plan.dishesN': en('{n} dish', '{n} dishes'), 'plan.cellN': en('{name}, {n} dish', '{name}, {n} dishes'),
     'plan.generate': 'Make Shopping List',
     'plan.addDish': 'Add Dish', 'plan.dish': 'Dish', 'plan.dishPh': 'Search recipes, or just type', 'plan.dishHelp': 'Without a recipe, it’s saved as what you typed (like “Eating out”).',

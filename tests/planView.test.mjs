@@ -10,8 +10,9 @@ import { itemId } from '../src/core/store.js';
 import { saveRecipe } from '../src/core/recipes.js';
 import { addEntry, entriesOn, planSource, liveEntry, generateList } from '../src/core/plan.js';
 import { addFromInput, totalLabel, setStatus } from '../src/core/items.js';
+import { mealAt } from '../src/core/log.js';
 import { setStaple } from '../src/core/memory.js';
-import { todayDay, addDays, weekStart, monthStart, addMonths, fmtPlanDay, fmtDayRange, fmtMonth } from '../src/core/dates.js';
+import { todayDay, addDays, weekStart, monthStart, addMonths, fmtPlanDay, fmtDayRange, fmtMonth, fmtDayTitle } from '../src/core/dates.js';
 import { setLang, t } from '../src/i18n.js';
 import { Element, all, find, installDom } from './helpers/dom.mjs';
 import { itemSheet } from '../src/ui/itemEditor.js';
@@ -45,7 +46,7 @@ function setup({ seed: sd = seed, lang = 'zh-Hans', extraDom = {} } = {}) {
   const dom = installDom(extraDom);
   setLang(lang);
   state.load({ storage: null });
-  planView.resetPlanView();
+  planView.resetPlanView('week');            // 第 18 步起新打开是今天的日视图：这里测的是一周的卡片
   let ids = {};
   if (sd) state.mutate(s => { ids = sd(s) || {}; });
   const env = { ...dom, ids, toasts: [], navs: [], sheets: [], confirms: [], answer: true, handle: null };
@@ -132,34 +133,45 @@ test('一周：周一到周日七张卡片，今天标出来；每天按早饭�
 
 // ---------- 一个月 ----------
 
-test('一周：新打开（land）滚到今天的卡片（周一不滚）；「今天」滚到今天；数据变了的重画不滚；看的不是这一周不滚', async () => {
+test('新打开（land）一律是今天的日视图（换到了一周、翻到了别的一周也一样，只把现在这一顿滚到看得见）；后退回来照旧；换到一周、一周里「今天」滚到今天；数据变了的重画不滚', async () => {
   const scrolls = [];
   Element.prototype.scrollIntoView = function (o) { scrolls.push([this, o]); };
   const env = setup();
   const last = () => { const [el, o] = scrolls.at(-1); return [el.dataset.day || el.tag, o.block]; };
   try {
-    const main = env.mount(planView, { name: 'plan' });
+    env.mount(planView, { name: 'plan' });
     assert.equal(scrolls.length, 0, 'render 里不滚：app 放好滚动位置以后才调 land（后退回来恢复位置的不调）');
+    assert.equal(days(env.main)[0], MON, '后退回来（不调 land）：还是这次打开期间看的一周');
+    const m0 = mealAt();
     env.handle.land();
+    const m1 = mealAt();
+    assert.ok(byCls(env.main, 'dv-sum'), '新打开：今天的日视图');
+    assert.deepEqual([days(env.main).length, byCls(env.main, 'plan-range').textContent], [0, fmtDayTitle(TODAY, 'zh-Hans')]);
+    assert.equal(fid(env.main, 'plan-v-day').attrs['aria-pressed'], 'true');
+    // 现在这一顿（晚饭、加餐常在第一屏下面）滚到看得见：nearest（看得见就不动，合计卡尽量留在上面）
+    assert.equal(scrolls.length, 1);
+    const [sec, how] = scrolls[0];
+    assert.deepEqual([sec.tag, (sec.className || sec.attrs.class), how.block], ['section', 'dv-meal', 'nearest']);
+    if (m0 === m1) assert.equal(sec.dataset.meal, m0, '现在这一顿（core/log.js 的 mealAt）');
+    scrolls.length = 0;
+    fid(env.main, 'plan-v-week').click();
+    assert.equal(days(env.main)[0], MON, '换到一周：今天所在的一周');
     if (TODAY === MON) assert.equal(scrolls.length, 0, '周一：卡片本来就在上面');
-    else assert.deepEqual(last(), [TODAY, 'start']);
+    else assert.deepEqual(last(), [TODAY, 'start'], '今天的卡片滚上来');
     const n = scrolls.length;
     state.mutate(s => { addEntry(s, { date: TODAY, meal: 'lunch', title: '公司食堂' }); });
     await settle();
     assert.equal(scrolls.length, n, '数据变了的重画不滚');
-    fid(main, 'plan-today').click();
-    assert.deepEqual(last(), TODAY === MON ? ['header', 'start'] : [TODAY, 'start'], '「今天」：滚到今天（周一滚回顶上）');
-    fid(main, 'plan-next').click();
-    const m = scrolls.length;
-    env.mount(planView, { name: 'plan' });
-    env.handle.land();
-    assert.equal(scrolls.length, m, '看的是别的一周：不滚');
     fid(env.main, 'plan-today').click();
-    assert.equal(days(env.main)[0], MON);
-    assert.equal(scrolls.length, m + 1, '从别的一周点「今天」：翻回来也滚到今天');
+    assert.deepEqual(last(), TODAY === MON ? ['header', 'start'] : [TODAY, 'start'], '「今天」：滚到今天（周一滚回顶上）');
+    fid(env.main, 'plan-next').click();
+    env.mount(planView, { name: 'plan' });
+    assert.equal(days(env.main)[0], addDays(MON, 7), '点进食谱再回来（后退）：还是那一周');
+    env.handle.land();
+    assert.deepEqual([!!byCls(env.main, 'dv-sum'), byCls(env.main, 'plan-range').textContent], [true, fmtDayTitle(TODAY, 'zh-Hans')], '再从底栏点进来：又是今天的日视图');
   } finally { env.done(); delete Element.prototype.scrollIntoView; }
 });
-test('一个月：月历周一开头，每天几道菜几个点（最多 3 个），点一天在下面列出那天的菜；本机记住看法；别的月的日子点了翻过去；切回一周接着看选的那天', async () => {
+test('一个月：月历周一开头，每天几道菜几个点（最多 3 个），点一天在下面列出那天的菜；看法记在这次打开期间（不存本机设置）；别的月的日子点了翻过去；切回一周接着看选的那天', async () => {
   const env = setup();
   try {
     state.mutate(s => {
@@ -168,7 +180,7 @@ test('一个月：月历周一开头，每天几道菜几个点（最多 3 个�
     });
     const main = env.mount(planView, { name: 'plan' });
     fid(main, 'plan-v-month').click();
-    assert.equal(state.getLocal().planView, 'month', '本机记住');
+    assert.equal(state.getLocal().planView, 'week', '第 18 步起不再存进本机设置（新打开反正是今天的日视图；旧版还读它，不动）');
     assert.equal(fid(main, 'plan-v-month').attrs['aria-pressed'], 'true');
     assert.equal(byCls(main, 'plan-range').textContent, fmtMonth(TODAY, 'zh-Hans'));
     assert.deepEqual(byCls(main, 'pm-head').children.map(x => x.textContent), ['一', '二', '三', '四', '五', '六', '日']);
@@ -204,7 +216,7 @@ test('一个月：月历周一开头，每天几道菜几个点（最多 3 个�
     assert.equal(byCls(env.main, 'plan-range').textContent, fmtMonth(nextMonth, 'zh-Hans'));
     fid(env.main, 'plan-today').click();
     assert.equal(byCls(env.main, 'plan-range').textContent, fmtMonth(TODAY, 'zh-Hans'));
-    // 再打开还是一个月（本机记着）；切回一周是选中那天的那一周
+    // 点进食谱再回来（后退，不调 land）还是一个月（这次打开期间记着）；切回一周是选中那天的那一周
     const again = env.mount(planView, { name: 'plan' });
     assert.ok(byCls(again, 'pm-grid'));
     fid(again, 'plan-v-week').click();

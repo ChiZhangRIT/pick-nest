@@ -11,7 +11,7 @@
 //           #/search、#/search?q=<词> → search（query.q）；
 //           #/recipes → recipes（「食谱」）；#/r/<recipeId> → recipe（一道食谱，id；不在了由页面自己回「食谱」）；
 //           #/r/new → recipeEdit（新建，sub 'new'；AI 导入打开的是 #/r/new?ai=<记号>，编辑页拿了结果就换回 #/r/new）；#/r/<recipeId>/edit → recipeEdit（改，id）；
-//           #/calendar（以前的 #/plan 照样认）→ plan（「日历」，第 13 步以前叫「计划」：一周 / 一个月，计划的菜和吃了什么，看到哪一周页面自己记着，不放地址里）；
+//           #/calendar（以前的 #/plan 照样认）→ plan（「日历」，第 13 步以前叫「计划」：一天 / 一周 / 一个月，计划的菜和吃了什么；新打开是今天的日视图，看法、看到哪一天哪一周页面自己记着，不放地址里）；
 //           #/settings → settings（sub null）；#/settings/stores、/categories、/sync、/data、/goals、/ai → settings（sub 'stores' | 'categories' | 'sync' | 'data' | 'goals' | 'ai'）；
 //           #/deleted → deleted（最近删除，从设置首页「数据」那一组进去）；不认识的地址 → lists
 //           pane: 'main'（一栏）| 'list'（双栏左）| 'detail'（双栏右）；selected: 双栏时右栏正在看的清单 / 商店的 id（左栏高亮那一行）
@@ -19,7 +19,7 @@
 //            设置首页也是：只改「最近删除」的数和下面那几句，不整页重画，键盘、读屏走到一半不被打断）；
 //            否则 app 把这个页面整个重画一遍（保留滚动位置；带 data-fid 的控件重画后恢复焦点）。
 //   flush：页面上点过、还没写进数据的（勾选要停一下才改数据）马上写进去。切到后台时 app 先调它，再决定要不要马上上传
-//   land：新打开这一页（点底栏、链接进来；不是后退回来恢复位置、不是重画）时，app 放好滚动位置以后调一次：页面自己滚到要看的地方（日历滚到今天）
+//   land：新打开这一页（点底栏、链接进来；不是后退回来恢复位置、不是重画）时，app 放好滚动位置以后调一次：页面自己滚到要看的地方（日历回到今天的日视图）
 //   三种布局（照 babble）：
 //     手机（<720px）：顶层页面（#/、#/stores、#/recipes、#/calendar、#/settings）显示底栏；推入的页面（#/l/…、#/s/…、#/r/…、#/search、#/settings/…、#/deleted）不显示底栏，自己画返回按钮（ctx.back）。
 //     侧栏（720–999px）：左边侧栏（清单、商店、食谱、日历、搜索、设置），内容栏自己滚动；推入的页面照样有返回（和 babble 一样）。
@@ -32,7 +32,7 @@
 // ===== ctx =====
 // 数据（src/core/state.js 的包装；改数据一律走这些，app 会保存、重画）
 //   ctx.state                  当前数据（只读）：{ app, v, data: { lists, items, stores, categories, memory, recipes, plan, foods, log }, settings, settingsAt }
-//   ctx.local                  本机设置 picknest.local（只读）：{ lang, theme, device, sync, lastBackupAt, view, storeView, storeFilter, planView, keepAwake, ai }
+//   ctx.local                  本机设置 picknest.local（只读）：{ lang, theme, device, sync, lastBackupAt, view, storeView, storeFilter, planView（第 18 步起日历不再读）, keepAwake, ai }
 //                              （ai：AI 导入的 OpenAI key 和型号，core/aiImport.js 的 aiSettings 读、aiPatch 改；和同步令牌一样只在这台设备上）
 //   ctx.mutate(fn, { undoLabel })  fn(state) 直接改（同步函数），返回 fn 的返回值；修改时间自动补；给 undoLabel 会弹 10 秒「撤销」提示
 //   ctx.put(collection, rec, { undoLabel })   新建（没有 id 就生成）或整条替换：整理字段、盖修改时间，返回存好的记录。

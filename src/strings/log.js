@@ -1,7 +1,9 @@
 // 饮食记录（第三版）：日历里每天的「吃了什么」、合计和目标、一周的平均、月历上的千卡，记一样吃的 / 改一条的面板，食谱的每人份营养，
+// 第 18 步的日视图（合计卡、每一顿的「记」）、快速记、一份是多少（log.unit.* 是营养表里的单位按界面语言的写法），
 // 设置 → 饮食目标（log.err.* 是 core/log.js、core/foods.js 返回的键）。
 // 繁體（台灣）用台灣用語：熱量的單位寫「大卡」、重量寫「公克」，行事曆、點心、新增、刪除、儲存……
-// 数和单位之间是不折行的空格 \u00a0（「620 千卡」放不下一行时不会折成「620 / 千卡」）。
+// 数和单位之间是不折行的空格 \u00a0（「620 千卡」放不下一行时不会折成「620 / 千卡」）；一份是多少（log.portion）例外：
+// 它会存进记录（用户能在「一份是」里改），用普通的空格，画出来时整段本来就不折开（nowrapParts）。
 // 英文单复数：en(一个, 多个)，只换 {n} 和别的变量（i18n 测试用示例变量查得到的只有 n、name 这些）
 const en = (one, many) => (v) => (Number(v.n) === 1 ? one : many).replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? String(v[k]) : m));
 
@@ -35,6 +37,18 @@ export const STRINGS = {
     'log.goalsH': '饮食', 'log.goals': '饮食目标', 'log.goalsFoot': '每天 {n}\u00a0千卡', 'log.goalsNone': '还没设目标',
     'log.goalKcalField': '每天热量（千卡）', 'log.goalsHelp': '都可以不填。日历里每天的合计会和这里比：还差多少、超了多少。',
     'log.goalsNote': '只是给自己看的参考：要吃多少因人而异，App 里的营养大多是自己填的或者估算的。', 'log.saved': '已保存',
+    // 第 18 步：日视图、快速记、一份是多少
+    'log.summary': '这一天吃了多少', 'log.leftKcal': '还剩 {n}\u00a0千卡', 'log.overKcal': '超了 {n}\u00a0千卡', 'log.setGoals': '设个目标（设置 → 饮食目标）',
+    'log.logShort': '记', 'log.logTo': '记到{meal}', 'log.quickTitle': '记到{meal}',
+    'log.quickPh': '搜常吃的、食谱、营养表', 'log.quickSearch': '搜要记的吃的', 'log.recent': '最近', 'log.tableGroup': '营养表（估算）',
+    'log.quickEmpty': '还没记过东西。打字搜常吃的、食谱和营养表（比如 苹果），没有的就自己填。',
+    'log.quickOwn': '自己填「{name}」', 'log.quickAddLabel': '记一份「{name}」到{meal}', 'log.quickDone': '已记「{name}」',
+    'log.quickAdded': '已记「{name}」到{meal}',
+    'log.serving': '一份是', 'log.servingPh': '可以不填，比如 1 碗、100 g', 'log.servingsOf': '{n} 份 · 每份 {serving}',
+    'log.whenChange': '{name}，点了改日子或哪一顿', 'log.perFoodEst': '下面是估算的（约），可以改；改了就算自己填的。',
+    'log.portion': '1 {unit}（约 {g} g）', 'log.portion100': '100 g',
+    'log.unit.piece': '个', 'log.unit.chunk': '块', 'log.unit.slice': '片', 'log.unit.stalk': '根', 'log.unit.strip': '条', 'log.unit.sheet': '张',
+    'log.unit.clove': '瓣', 'log.unit.floret': '朵', 'log.unit.bunch': '把', 'log.unit.pack': '包', 'log.unit.cup': '杯', 'log.unit.tbsp': '勺', 'log.unit.tsp': '小勺',
   },
 
   'zh-Hant-TW': {
@@ -63,6 +77,17 @@ export const STRINGS = {
     'log.goalsH': '飲食', 'log.goals': '飲食目標', 'log.goalsFoot': '每天 {n}\u00a0大卡', 'log.goalsNone': '還沒設目標',
     'log.goalKcalField': '每天熱量（大卡）', 'log.goalsHelp': '都可以不填。行事曆裡每天的合計會和這裡比：還差多少、超過多少。',
     'log.goalsNote': '只是給自己看的參考：要吃多少因人而異，App 裡的營養大多是自己填的或估算的。', 'log.saved': '已儲存',
+    'log.summary': '這一天吃了多少', 'log.leftKcal': '還剩 {n}\u00a0大卡', 'log.overKcal': '超過 {n}\u00a0大卡', 'log.setGoals': '設個目標（設定 → 飲食目標）',
+    'log.logShort': '記', 'log.logTo': '記到{meal}', 'log.quickTitle': '記到{meal}',
+    'log.quickPh': '搜尋常吃的、食譜、營養表', 'log.quickSearch': '搜尋要記的食物', 'log.recent': '最近', 'log.tableGroup': '營養表（估算）',
+    'log.quickEmpty': '還沒記過東西。打字搜尋常吃的、食譜和營養表（例如 蘋果），沒有的就自己填。',
+    'log.quickOwn': '自己填「{name}」', 'log.quickAddLabel': '記一份「{name}」到{meal}', 'log.quickDone': '已記「{name}」',
+    'log.quickAdded': '已記「{name}」到{meal}',
+    'log.serving': '一份是', 'log.servingPh': '可以不填，例如 1 碗、100 g', 'log.servingsOf': '{n} 份 · 每份 {serving}',
+    'log.whenChange': '{name}，點一下修改日期或哪一餐', 'log.perFoodEst': '下面是估算的（約），可以修改；修改了就算自己填的。',
+    'log.portion': '1 {unit}（約 {g} g）', 'log.portion100': '100 g',
+    'log.unit.piece': '個', 'log.unit.chunk': '塊', 'log.unit.slice': '片', 'log.unit.stalk': '根', 'log.unit.strip': '條', 'log.unit.sheet': '張',
+    'log.unit.clove': '瓣', 'log.unit.floret': '朵', 'log.unit.bunch': '把', 'log.unit.pack': '包', 'log.unit.cup': '杯', 'log.unit.tbsp': '大匙', 'log.unit.tsp': '小匙',
   },
 
   en: {
@@ -92,5 +117,16 @@ export const STRINGS = {
     'log.goalsH': 'Food Log', 'log.goals': 'Nutrition Goals', 'log.goalsFoot': '{n}\u00a0kcal a day', 'log.goalsNone': 'No goals set',
     'log.goalKcalField': 'Calories per day (kcal)', 'log.goalsHelp': 'All optional. Each day in the calendar compares its total with these: how much is left or over.',
     'log.goalsNote': 'Just a reference for yourself: how much to eat differs from person to person, and the numbers in the app are mostly your own or estimates.', 'log.saved': 'Saved',
+    'log.summary': 'Eaten this day', 'log.leftKcal': '{n}\u00a0kcal left', 'log.overKcal': '{n}\u00a0kcal over', 'log.setGoals': 'Set a goal (Settings → Nutrition Goals)',
+    'log.logShort': 'Log', 'log.logTo': 'Log food for {meal}', 'log.quickTitle': 'Log {meal}',
+    'log.quickPh': 'Search foods, recipes, nutrition table', 'log.quickSearch': 'Search for food to log', 'log.recent': 'Recent', 'log.tableGroup': 'Nutrition Table (estimates)',
+    'log.quickEmpty': 'Nothing logged yet. Type to search your foods, recipes and the nutrition table (like apple), or enter one yourself.',
+    'log.quickOwn': 'Enter “{name}” yourself', 'log.quickAddLabel': 'Log one serving of “{name}” for {meal}', 'log.quickDone': 'Logged “{name}”',
+    'log.quickAdded': 'Logged “{name}” for {meal}',
+    'log.serving': 'One serving is', 'log.servingPh': 'Optional, e.g. 1 bowl, 100 g', 'log.servingsOf': '{n} servings · {serving} each',
+    'log.whenChange': '{name}. Tap to change the day or meal', 'log.perFoodEst': 'These are estimates (approximate). You can change them; changed numbers count as your own.',
+    'log.portion': '1 {unit} (~{g} g)', 'log.portion100': '100 g',
+    'log.unit.piece': 'piece', 'log.unit.chunk': 'chunk', 'log.unit.slice': 'slice', 'log.unit.stalk': 'stalk', 'log.unit.strip': 'strip', 'log.unit.sheet': 'sheet',
+    'log.unit.clove': 'clove', 'log.unit.floret': 'floret', 'log.unit.bunch': 'bunch', 'log.unit.pack': 'pack', 'log.unit.cup': 'cup', 'log.unit.tbsp': 'tbsp', 'log.unit.tsp': 'tsp',
   },
 };

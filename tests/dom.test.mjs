@@ -205,3 +205,30 @@ test('只有刚按了 Tab（Shift+Tab）挪过去的焦点才滚出来：重画�
     assert.equal(sc.scrollTop, 546, '不在页面的一栏里（面板里）的不管');
   } finally { dom.restore(); }
 });
+
+test('提示条：面板里有 data-toast-slot="1" 的（快速记的标题那一行）放在它上面，不放在下面盖住接着要点的「＋」；别的面板照旧在下面', async () => {
+  const env = setup();
+  try {
+    const tst = new Element('div'); tst.id = 'toast'; Object.assign(tst, { offsetHeight: 48, offsetWidth: 300 });
+    env.doc.body.append(tst);
+    const s = sheet(h('p', null, '编的内容'), { title: '记到午饭' });
+    const head = find(s.el, el => (el.attrs.class || '').split(' ').includes('sheet-head'));
+    head.dataset.toastSlot = '1';
+    head.getBoundingClientRect = () => ({ top: 100, bottom: 156, left: 0, right: 400, width: 400, height: 56 });
+    const one = toast('已记「拿铁」到午饭', { ms: 1000, action: { label: '撤销', run: () => {} } });
+    assert.equal(tst.parentNode, s.el, '在面板里');
+    assert.ok(tst.classList.contains('at-top'));
+    assert.deepEqual([tst.style.top, tst.style.bottom], ['104px', 'auto'], '和标题那一行上下居中');
+    assert.deepEqual([tst.style.maxWidth, tst.style.left], ['328px', '162px'], '贴着左边（中线 = 12 + 一半宽）、右边让出 ✕');
+    one.close();
+    s.close();
+    // 没有指定位置的面板：照旧放在下面（CSS 的 bottom）
+    const other = sheet(h('p', null, '编的内容'), { title: '另一个面板' });
+    const two = toast('已删除「台灯」', { ms: 1000 });
+    assert.equal(tst.parentNode, other.el);
+    assert.ok(!tst.classList.contains('at-top'));
+    assert.deepEqual([tst.style.top, tst.style.left, tst.style.maxWidth], ['', '', ''], '上一次放在标题上的位置、宽度都清掉');
+    two.close();
+    other.close();
+  } finally { env.restore(); }
+});

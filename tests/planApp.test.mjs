@@ -1,6 +1,7 @@
 // 真实 App（src/app.js）里的日历（第 13 步以前叫「计划」）：底栏五个（清单 · 商店 · 食谱 · 日历 · 设置）每个都去对的页面、对的那个亮着；侧栏的「日历」；
 // #/calendar 是顶层页面（手机上有底栏），以前的 #/plan 照样打开同一页；不管哪种布局都是一栏（双栏只给清单、商店、食谱）；
-// 从日历点一道菜「打开食谱」再返回，还是那一周；计划里的菜「吃了」记进饮食记录、这一天下面列出来；设置 → 饮食目标是推入的页面。全是编的数据
+// 第 18 步：点底栏、链接进来（新打开）一律是今天的日视图，日视图里计划的菜「吃了」一下就记上（提示条能撤销）；换到一周、点一道菜「打开食谱」再返回，还是那一周；
+// 一周里的「吃了」记进饮食记录、这一天下面列出来；设置 → 饮食目标是推入的页面，回来又是今天的日视图（合计卡和目标比）。全是编的数据
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Element, all, find, fakeStorage, installDom } from './helpers/dom.mjs';
@@ -27,9 +28,9 @@ test('底栏五个都去对的页面；日历是顶层页面、一栏，#/plan �
     if (tag === 'dialog') { el.showModal = () => { el.open = true; el.attrs.open = ''; }; el.close = () => { el.open = false; delete el.attrs.open; el.fire('close'); }; }
     return el;
   };
-  // 滚到哪：记下滚进来的是哪一天的卡片
+  // 滚到哪：记下滚进来的是哪一天的卡片（日视图：哪一顿）
   const scrolls = [];
-  Element.prototype.scrollIntoView = function () { scrolls.push(this.dataset.day || this.tag); };
+  Element.prototype.scrollIntoView = function () { scrolls.push(this.dataset.day || (this.dataset.meal ? 'meal:' + this.dataset.meal : this.tag)); };
   const TODAY = todayDay(), MON = weekStart(TODAY);
   try {
     const shell = new Element('div'); shell.className = 'app';
@@ -61,13 +62,34 @@ test('底栏五个都去对的页面；日历是顶层页面、一栏，#/plan �
     await go('#/plan');
     assert.deepEqual([body.dataset.route, body.dataset.tabs, current()[3]], ['plan', '1', 'page']);
     assert.equal(main.querySelector('h1').textContent, '日历');
-    assert.equal(main.querySelectorAll('.plan-day').length, 7);
+    assert.ok(byCls(main, 'dv-sum'), '新打开是今天的日视图');
+    assert.equal(main.querySelectorAll('.plan-day').length, 0);
+    assert.equal(main.querySelectorAll('.dv-meal').length, 4, '早饭、午饭、晚饭、加餐');
     await go('#/calendar');
-    // 点底栏进来（新打开）：滚到今天的卡片（周一本来就在上面，不滚）
-    assert.deepEqual(scrolls.slice(-1), TODAY === MON ? [] : [TODAY]);
+    assert.ok(scrolls.length && scrolls.every(x => x.startsWith('meal:')), '新打开：只把现在这一顿滚到看得见（nearest，看得见就不动），不滚别的');
+
+    // 日视图里计划的菜「吃了」：一下就记上 1 份（食谱填了每人份营养），提示条能撤销；那道计划不再另列一行，焦点给刚记的那一条
+    const soup = ctx.put('recipes', { name: '番茄蛋汤', servings: 2, ings: [{ name: '番茄', qty: 2, unit: '个' }], nutrition: { kcal: 120, protein: 7 } });
+    const ps = ctx.put('plan', { date: TODAY, meal: 'dinner', recipeId: soup.id, title: '番茄蛋汤', servings: 2 });
+    await settle();
+    await main.querySelector(`[data-fid="pd-eat-${ps.id}"]`).click();
+    await settle();
+    const ate = Object.values(ctx.state.data.log);
+    assert.deepEqual(ate.map(e => [e.date, e.meal, e.title, e.servings, e.kcal, e.planId, e.recipeId]), [[TODAY, 'dinner', '番茄蛋汤', 1, 120, ps.id, soup.id]]);
+    assert.equal(dom.doc.querySelector('#toast').querySelector('.toast-msg').textContent, '已记「番茄蛋汤」到晚饭');
+    assert.ok(!main.querySelector(`[data-fid="pd-${ps.id}"]`) && !main.querySelector(`[data-fid="pd-eat-${ps.id}"]`), '记上了：只剩记上的那一条');
+    assert.equal(dom.doc.activeElement, main.querySelector(`[data-fid="lg-${ate[0].id}"]`));
+    await find(dom.doc.querySelector('#toast'), el => el.tag === 'button').click();
+    await settle();
+    assert.equal(Object.values(ctx.state.data.log).filter(e => !e.deleted).length, 0, '撤销');
+    ctx.remove('plan', ps.id);
+    await settle();
+    // 换到一周（这次打开期间记着）
+    main.querySelector('[data-fid="plan-v-week"]').click();
+    assert.equal(main.querySelectorAll('.plan-day').length, 7);
 
     // 加一道菜（连着食谱），点它「打开食谱」：推进去的食谱页，底栏、侧栏算在「食谱」下面；返回写「日历」
-    const r = ctx.put('recipes', { name: '红烧肉', servings: 2, ings: [{ name: '五花肉', qty: 500, unit: 'g' }] });
+    const r = ctx.put('recipes', { name: '红烧肉', servings: 2, ings: [{ name: '五花肉', qty: 500, unit: 'g' }, { name: '冰糖' }] });
     const next = addDays(weekStart(todayDay()), 9);
     const p = ctx.put('plan', { date: next, meal: 'dinner', recipeId: r.id, title: '红烧肉', servings: 2 });
     assert.match(p.id, /^p_/);
@@ -100,7 +122,8 @@ test('底栏五个都去对的页面；日历是顶层页面、一栏，#/plan �
     main.querySelector('[data-fid="plan-next"]').click();
     await settle();
 
-    // 「吃了」：面板里食谱已经选好、1 份；食谱还没填每人份营养，框里是按食材估算的（第 15 步：五花肉 500 g、2 人份 → 一份约 1295 千卡）；
+    // 「吃了」：估算里有没算进去的（冰糖没写用量）→ 不一下就记，打开面板（core/log.js 的 quickReady）；
+    // 面板里食谱已经选好、1 份；食谱还没填每人份营养，框里是按食材估算的（第 15 步：五花肉 500 g、2 人份 → 一份约 1295 千卡）；
     // 改了热量就是自己填的，记下来（也记到食谱上，没改的几格照估算的），这一天下面列出来
     main.querySelector(`[data-fid="pd-eat-${p.id}"]`).click();
     const eat = find(body, el => el.tag === 'dialog' && el.open);
@@ -110,7 +133,7 @@ test('底栏五个都去对的页面；日历是顶层页面、一栏，#/plan �
     kcal.value = '520'; await kcal.fire('input');
     await eat.querySelector('[data-fid="lg-save"]').click();
     await settle();
-    const logged = Object.values(ctx.state.data.log);
+    const logged = Object.values(ctx.state.data.log).filter(e => !e.deleted);
     assert.deepEqual(logged.map(e => [e.date, e.meal, e.title, e.servings, e.kcal, e.planId, e.recipeId]), [[next, 'dinner', '红烧肉', 1, 520, p.id, r.id]]);
     assert.deepEqual(ctx.state.data.recipes[r.id].nutrition, { kcal: 520, protein: 23.3, carbs: 0, fat: 132.5 }, '也记到食谱上了');
     assert.equal(logged[0].estimated, false, '改过的是自己填的');
@@ -126,6 +149,11 @@ test('底栏五个都去对的页面；日历是顶层页面、一栏，#/plan �
     goal.value = '1800'; await goal.fire('change');
     assert.deepEqual([goalsOf(ctx.state), ctx.state.settings['goals.kcal']], [{ kcal: 1800, protein: null, carbs: null, fat: null }, 1800], '一样一个键');
     await go('#/calendar');
+    // 从设置点「日历」进来是新打开：又是今天的日视图，合计卡和目标比（今天还没记）
+    assert.equal(byCls(main, 'dv-sum-kcal').textContent, '0 / 1800\u00a0千卡');
+    assert.equal(byCls(main, 'dv-sum-left').textContent, '还剩 1800\u00a0千卡');
+    main.querySelector('[data-fid="plan-v-week"]').click();
+    main.querySelector('[data-fid="plan-next"]').click();
     assert.equal(byCls(main, 'lg-tot-val').textContent, '520 / 1800\u00a0千卡');
     assert.equal(byCls(main, 'lg-tot-goal').textContent, '还差 1280');
 

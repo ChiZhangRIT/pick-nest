@@ -33,7 +33,11 @@ export function liveEntry(state, id) {
   const e = typeof id === 'string' ? own(col(state), id) : null;
   return e && !e.deleted ? e : null;
 }
-/** 本机记着的看法：一周 / 一个月（picknest.local 的 planView，认不出的按一周） @param {any} local @returns {'week' | 'month'} */
+/**
+ * 本机记着的看法：一周 / 一个月（picknest.local 的 planView，认不出的按一周）。第 9–17 步的日历用；第 18 步起页面不读不写
+ * （新打开一律是今天的日视图，看法只记在这次打开期间），留着给旧版读的那个键的意思
+ * @param {any} local @returns {'week' | 'month'}
+ */
 export const planView = (local) => (local && local.planView === 'month' ? 'month' : 'week');
 
 /** 排顺序：日子，再一天里的哪一顿，再 order（加进来的先后），再 createdAt、id（每台设备一样） @param {PlanEntry} a @param {PlanEntry} b */

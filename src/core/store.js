@@ -72,14 +72,16 @@ import { STRINGS as RECIPE_STRINGS } from '../strings/recipes.js';
  */
 /**
  * @typedef {Base & { name: string, kind: 'food' | 'ingredient', per: Nutrition, perUnit: 'serving' | '100g', grams: Record<string, number>,
- *   ref: string | null, uses: number, lastAt: number }} Food
+ *   ref: string | null, serving: string, estimated: boolean, uses: number, lastAt: number }} Food
  * 常吃的和自己填的营养（第三版），每个 normName 一条，id = 'f_' + hash64(normName)（core/foods.js 的 foodId）。
- * kind 'food'：记饮食时手动写过的（per 是每份）；'ingredient'：食材的营养（第 15 步，per 是每 100 g）
+ * kind 'food'：记饮食时手动写过的（per 是每份）；'ingredient'：食材的营养（第 15 步，per 是每 100 g）。
+ * serving、estimated（第 18 步，只有 kind 'food' 用）：记住的一份是多少（给人看的字）、记住的每份是不是估算的（营养表的、AI 的，没改过）
  */
 /**
  * @typedef {Base & { date: string, meal: Meal, title: string, servings: number, kcal: number | null, protein: number | null, carbs: number | null, fat: number | null,
- *   recipeId: string | null, planId: string | null, foodId: string | null, estimated: boolean, note: string, order: number }} LogEntry
- * 吃了什么（第三版）：某一天某一顿吃的一样。营养是记的时候抄下来的合计（已经乘过份数）：以后改了食谱、常吃的，过去的记录不变
+ *   recipeId: string | null, planId: string | null, foodId: string | null, estimated: boolean, note: string, order: number, serving: string }} LogEntry
+ * 吃了什么（第三版）：某一天某一顿吃的一样。营养是记的时候抄下来的合计（已经乘过份数）：以后改了食谱、常吃的，过去的记录不变。
+ * serving（第 18 步）：一份是多少，只给人看（「1 个（约 182 g）」），不参与计算；'' 是没说
  */
 /** @typedef {'breakfast' | 'lunch' | 'dinner' | 'snack'} Meal */
 /**
@@ -455,13 +457,16 @@ export function normalizeFood(rec, id = rec && rec.id) {
   if (isObj(r.grams)) for (const [u, g] of Object.entries(r.grams)) { const n = numOrNull(g); if (u && !DANGER.has(u) && n != null && n > 0) grams[u] = Math.round(n * 10) / 10; }
   r.grams = grams;
   r.ref = typeof r.ref === 'string' && r.ref ? r.ref : null;
+  // 第 18 步：一份是多少（用户、营养表、AI 写的字，原样留着）、记住的每份是不是估算的
+  r.serving = typeof r.serving === 'string' ? r.serving : '';
+  r.estimated = r.estimated === true;
   r.uses = count(r.uses);
   r.lastAt = time(r.lastAt);
   return /** @type {Food} */ (r);
 }
 /**
  * 吃了什么的一条（第三版）。date 认不出的原样留着（和计划一样：哪一天都不显示，不改用户的数据）；meal 认不出的按晚饭读；
- * servings 不是正数的当 1 份；营养是合计（nutrValue：千卡整数、克一位小数、没填 null）
+ * servings 不是正数的当 1 份；营养是合计（nutrValue：千卡整数、克一位小数、没填 null）；serving（第 18 步）不是字符串的当没说，字符串原样（用户写的字不改）
  * @param {Record<string, any>} rec @param {string} [id] @returns {LogEntry}
  */
 export function normalizeLog(rec, id = rec && rec.id) {
@@ -478,6 +483,7 @@ export function normalizeLog(rec, id = rec && rec.id) {
   r.estimated = r.estimated === true;
   r.note = str(r.note);
   r.order = numOrNull(r.order) ?? 0;
+  r.serving = typeof r.serving === 'string' ? r.serving : '';
   return /** @type {LogEntry} */ (r);
 }
 
@@ -612,8 +618,12 @@ function blend(c, w, o) {
     if (w.deleted || o.deleted) return out;
     if (w.kind === o.kind && w.perUnit === o.perUnit && isObj(o.per) && !(w.kind === 'ingredient' && !blank(w.ref))) {
       const per = { ...(isObj(w.per) ? w.per : {}) };
+      // 第 18 步：一份是多少、是不是估算的说的是每份的那几个数。较新那条一个数也没有、数都是从另一条补来的：这两样也用另一条的
+      // （不然补来的「约 95 千卡」配上较新那条的「没说一份多少」「不是估算的」）；较新那条自己有数，说明的就是它自己的数，照它的
+      const own = NUTRIENTS.some(k => per[k] != null);
       for (const k of NUTRIENTS) if (per[k] == null && o.per[k] != null) per[k] = o.per[k];
       out.per = per;
+      if (w.kind === 'food' && !own && NUTRIENTS.some(k => o.per[k] != null)) { out.serving = typeof o.serving === 'string' ? o.serving : ''; out.estimated = o.estimated === true; }
     }
     out.grams = { ...(isObj(o.grams) ? copySafe(o.grams) : {}), ...(isObj(w.grams) ? w.grams : {}) };
     if (blank(out.ref) && !blank(o.ref)) out.ref = o.ref;

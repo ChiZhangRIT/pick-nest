@@ -46,7 +46,7 @@ function setup({ lang = 'zh-Hans' } = {}) {
   const dom = installDom();
   setLang(lang);
   state.load({ storage: null });
-  planView.resetPlanView();
+  planView.resetPlanView('week');            // 第 18 步起新打开是今天的日视图：这里测的是一周的卡片
   let ids = {};
   state.mutate(s => { ids = seed(s); });
   const env = { ...dom, ids, toasts: [], navs: [], sheets: [], handle: null, storage: fakeStorage() };

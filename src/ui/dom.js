@@ -223,12 +223,15 @@ function safeTop() {
   return safeProbe.offsetHeight || 0;
 }
 /**
- * 放提示条：先放在 CSS 定的底部位置；挡住了上面那些按钮就往上挪到按钮上方（一层层往上找）；
+ * 放提示条：面板里有 data-toast-slot="1" 的（快速记的标题那一行）就放在它上面；
+ * 不然先放在 CSS 定的底部位置；挡住了上面那些按钮就往上挪到按钮上方（一层层往上找）；
  * 下半屏都放不下就放到顶部安全区下面、顶上的按钮下方
  */
+/** 放在 data-toast-slot 那一行上时：离左边多远、右边让出多少（面板右上角的 ✕：44 px 的按钮加边距） */
+const SLOT_LEFT = 12, SLOT_RIGHT = 60;
 function placeToast(el = $('#toast')) {
   if (!el) return;
-  el.style.top = ''; el.style.bottom = '';
+  el.style.top = ''; el.style.bottom = ''; el.style.left = ''; el.style.maxWidth = '';
   el.classList.remove('at-top');
   if (!el.classList.contains('on')) return;
   homeToast(el);
@@ -237,12 +240,28 @@ function placeToast(el = $('#toast')) {
   const viewTop = vv ? vv.offsetTop : 0, viewBottom = vv ? Math.min(vh, vv.offsetTop + vv.height) : vh;
   const gap = 8, th = el.offsetHeight, tw = el.offsetWidth;
   const left = (window.innerWidth - tw) / 2, right = left + tw;
+  const minTop = Math.max(safeTop(), viewTop) + gap;
+  // 面板指定了放哪儿（data-toast-slot="1"，快速记的标题那一行）：放在它上面。下面的每一行都是接着要点的「＋」，从底下往上找的空地都在它们上面
+  const slot = el.parentNode && el.parentNode !== document.body && el.parentNode.querySelector ? el.parentNode.querySelector('[data-toast-slot="1"]') : null;
+  if (slot) {
+    const r = slot.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      // 贴着这一行的左边、右边让出 ✕（SLOT_RIGHT）：居中放的话长一点的字（「已记「星巴克大杯拿铁」到加餐」）要折成两行，还盖住 ✕。
+      // left 是中线（#toast 的 transform 往左挪一半宽），宽度先限好再量
+      el.style.maxWidth = Math.round(Math.max(160, r.width - SLOT_LEFT - SLOT_RIGHT)) + 'px';
+      const w = el.offsetWidth || tw, hh = el.offsetHeight || th;
+      el.style.left = Math.round(r.left + SLOT_LEFT + w / 2) + 'px';
+      el.classList.add('at-top');
+      el.style.bottom = 'auto';
+      el.style.top = Math.round(Math.max(minTop, Math.min(r.top + (r.height - hh) / 2, viewBottom - hh - gap))) + 'px';
+      return;
+    }
+  }
   // 在面板里时页面上的底栏、顶栏在遮罩下面，不用让；要让的是面板底部的按钮条
   const host = el.parentNode, avoid = host && host !== document.body && host.querySelectorAll ? host.querySelectorAll('.sheet-foot, [data-toast-avoid]') : document.querySelectorAll(TOAST_AVOID);
   const rects = [...avoid].filter(n => !el.contains(n)).map(n => n.getBoundingClientRect())
     .filter(r => r.width > 0 && r.height > 0 && r.bottom > viewTop && r.top < viewBottom && r.left < right && r.right > left);
   const hits = (top) => rects.filter(r => r.top < top + th && r.bottom > top);
-  const minTop = Math.max(safeTop(), viewTop) + gap;
   const css = vh - (parseFloat(getComputedStyle(el).bottom) || 24) - th;
   const base = viewBottom < vh ? Math.min(css, viewBottom - gap - th) : css;
   let top = base;

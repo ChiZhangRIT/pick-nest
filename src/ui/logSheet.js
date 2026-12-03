@@ -11,6 +11,9 @@
 //   改的时候名字是普通的输入框（是抄下来的，改了也不连到别的上），还有「删除这一条」（不用确认，10 秒内能撤销）。
 // 营养是记的时候抄下来的：存的是每份 × 份数的合计（core/log.js 的 addLogEntry）；改的时候框里是每份（合计 ÷ 份数，最多一位小数），
 //   只交改了的那几个框（core 的 editedTotals：没动的照原来的合计、份数变了按比例变，不会因为框里四舍五入过就变一点；下面的合计也这样算）。
+// 第 18 步：快速记（ui/quickLog.js）点一行打开的也是这个面板：prefill 是 core/quickLog.js 的 quickLogInput 给的（名字、每份、一份是多少、估算的都填好，还没记），
+//   日子和这一顿已经定好，两行并成一行「12月3日 · 午饭」（compact，点了再展开改）。多一个可以不填的「一份是」（serving：「1 个（约 182 g）」，
+//   只给人看、不参与计算；连着食谱的没有：食谱的一份就是每人份）。常吃的记住的是估算的（营养表的、AI 的）：框里的数没改过照旧记成估算的（写「约」）。
 // 「添加」/「保存」才存；有改动时关面板先问「放弃没保存的修改？」，面板里马上生效的「删除」也先问（closeThen）。面板不在页面里：页面重画不打断输入。
 // 显示营养的几个小函数（kcalText、macroText、nutritionLine，画进页面时套 nowrapParts）也在这里：日历的每一天（ui/dayLog.js）、食谱页、设置共用。
 import { h, icon } from './dom.js';
@@ -23,6 +26,7 @@ import { recipeNutrition } from '../core/estimate.js';
 import { collatorFor } from '../core/group.js';
 import { formatQty, readQty } from '../core/parse.js';
 import { todayDay, fmtPlanDay } from '../core/dates.js';
+import { SERVING_MAX } from '../core/foods.js';
 
 const MACROS = ['protein', 'carbs', 'fat'];
 /** 「520 千卡」「约 520 千卡」；没填 → 「没填热量」 @param {number | null | undefined} n @param {boolean} [approx] */
@@ -59,6 +63,17 @@ export const nutritionLine = (n, approx = false) => [n && n.kcal != null ? kcalT
  * @param {string} line
  */
 export const nowrapParts = (line) => (line ? line.split(' · ').flatMap((x, i) => [...(i ? dot() : []), h('span.lg-nw', null, x)]) : []);
+/**
+ * 一条的份数怎么写（第 18 步）：有「一份是多少」的，1 份就写它（「1 个（约 182 g）」），不是 1 份写「2 份 · 每份 1 个（约 182 g）」
+ * （「2 × 1 个（约 182 g）」一眼看不出是两个还是一个；「一份是」是用户能改的字，不拿里面的数去乘）；
+ * 没说的照旧（1 份不写 → ''，别的「2 份」）
+ * @param {{ servings: number, serving?: string }} e
+ */
+export const servingsText = (e) => {
+  const sv = (e.serving || '').trim();
+  if (sv) return e.servings === 1 ? sv : t('log.servingsOf', { n: formatQty(e.servings), serving: sv });
+  return e.servings !== 1 ? t('log.servingsN', { n: formatQty(e.servings) }) : '';
+};
 
 /** 搜出来每种最多列几样（框里能滚，再多就再打几个字） */
 const SHOW_MAX = 6;
@@ -67,10 +82,11 @@ const numIn = (v) => (v == null ? '' : formatQty(Math.round(v * 10) / 10));
 const FIELD = { kcal: 'log.kcalField', protein: 'log.proteinField', carbs: 'log.carbsField', fat: 'log.fatField' };
 
 /**
- * logSheet(ctx, { id })：改这一条；logSheet(ctx, { planId })：计划里这一道菜「吃了」；logSheet(ctx, { date, meal, recipeId })：记一样（recipeId 给了是已经选好的食谱）。
+ * logSheet(ctx, { id })：改这一条；logSheet(ctx, { planId })：计划里这一道菜「吃了」；logSheet(ctx, { date, meal, recipeId })：记一样（recipeId 给了是已经选好的食谱）；
+ * logSheet(ctx, { date, meal, prefill, compact: true })：快速记点了一行（prefill 是 quickLogInput 给的，只有名字的是「自己填「…」」）。
  * onSaved(entry)：存好以后（日历用来翻到那一天）。要改的、计划里的那道不在了 → null（说一句）
  */
-export function logSheet(ctx, { id = null, date = null, meal = null, planId = null, recipeId = null, onSaved = null } = {}) {
+export function logSheet(ctx, { id = null, date = null, meal = null, planId = null, recipeId = null, prefill = null, compact = false, onSaved = null } = {}) {
   const prev = id ? liveLog(ctx.state, id) : null;
   if (id && !prev) { ctx.toast(t('log.gone')); return null; }
   const lang = ctx.lang();
@@ -80,17 +96,20 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
   else if (planId) {
     d = logFromPlan(ctx.state, planId);
     if (!d) { ctx.toast(t('plan.gone')); return null; }
-  } else d = { ...((recipeId && logFromRecipe(ctx.state, recipeId)) || { title: '', recipeId: null, servings: 1, per: null }), date: date || todayDay(), meal: meal || mealAt() };
+  } else if (prefill) d = { title: '', recipeId: null, servings: 1, per: null, ...prefill, date: date || todayDay(), meal: meal || mealAt() };
+  else d = { ...((recipeId && logFromRecipe(ctx.state, recipeId)) || { title: '', recipeId: null, servings: 1, per: null }), date: date || todayDay(), meal: meal || mealAt() };
+  if (prev) d.serving = prev.serving || '';
   const perStr = (/** @type {any} */ per) => Object.fromEntries(NUTRIENTS.map(k => [k, numIn(per && per[k])]));
   let chosen = !prev && d.recipeId ? d.recipeId : null;
   let chosenName = chosen ? d.title : '';
   let curMeal = MEALS.includes(d.meal) ? d.meal : 'dinner';
-  let listOff = false;              // 刚点了一样常吃的：联想先收起来，再打字才出来
+  let listOff = !!prefill;          // 刚点了一样常吃的（快速记里点的一行也是）：联想先收起来，再打字才出来
   // 营养框是从哪一条常吃的填好的（点了它、写的名字正好是它、计划里只写一句的）：存的时候告诉 core（fromFood），这时空着的框才算用户删掉了；
   // 不是从它填的，空着是没填（不然写「拿铁」直接添加，就把记住的 190 千卡冲成没填）。auto：是写名字时自动填的，vals 是填上的样子
-  /** @type {{ id: string, auto: boolean, vals: string } | null} */
+  /** @type {{ id: string, auto: boolean, vals: string, serving?: string } | null} */
   let filled = !prev && d.fromFood ? { id: d.fromFood, auto: false, vals: '' } : null;
-  // 营养框是按食材估算的（第 15 步）：vals 是填上的样子，存的时候没动过才记成估算的；note 是没算进去的那几样、是不是一整道（面板上说一句）
+  // 营养框是按食材估算的（第 15 步）：vals 是填上的样子，存的时候没动过才记成估算的；note 是没算进去的那几样、是不是一整道（面板上说一句）。
+  // 第 18 步：常吃的记住的是估算的（营养表、AI 的）、营养表的一样也一样（note 是 null，面板上说一句「下面是估算的」）
   /** @type {{ vals: string, note: { missing: string[], whole: boolean } | null } | null} */
   let est = !prev && d.estimated ? { vals: '', note: d.estNote || null } : null;
   /** @type {Record<string, any>} */
@@ -103,7 +122,8 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     onkeydown: onEnter(() => save()) });
   const list = h('ul.dish-results', { 'aria-label': t('log.name') });
   const help = h('p.f-help.dish-help', null, prev ? '' : t('log.nameHelp'));
-  help.hidden = !!prev;
+  // 快速记打开的（compact）不写这句：名字已经填好，面板越短越好
+  help.hidden = !!prev || compact;
   const picker = h('div.dish-pick', null, q, list, help);
   const chosenBox = h('div.dish-chosen');
   rows.title = field(t('log.name'), h('div.dish-box', null, chosenBox, picker));
@@ -142,13 +162,15 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
         h('button.link-btn.dish-change', { type: 'button', 'aria-label': t('plan.changeLabel', { name }), dataset: { fid: 'lg-change' },
           onclick: () => { chosen = null; chosenName = ''; q.value = ''; setPer(null); filled = null; est = null; drawChosen(); drawResults(); q.focus(); } }, t('log.change')));
     }
+    // 连着食谱的没有「一份是」：食谱的一份就是每人份
+    rows.serving.hidden = !!chosen || !!(prev && prev.recipeId);
     drawSaveTo();
   }
   function pickRecipe(rid) {
     const x = logFromRecipe(ctx.state, rid);
     if (!x) { drawResults(); return; }
     chosen = rid; chosenName = /** @type {string} */ (x.title);
-    setPer(x.per); filled = null;
+    setPer(x.per); filled = null; servIn.value = '';
     est = x.estimated ? { vals: boxVals(), note: x.estNote || null } : null;
     showErr(rows.title, null);
     drawChosen(); drawResults();
@@ -160,7 +182,9 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     if (!x) { drawResults(); return; }
     q.value = /** @type {string} */ (x.title);
     setPer(x.per);
+    servIn.value = /** @type {string} */ (x.serving || '');
     filled = { id: fid, auto: false, vals: '' };
+    est = x.estimated ? { vals: boxVals(), note: null } : null;
     listOff = true;
     showErr(rows.title, null);
     drawResults();
@@ -174,9 +198,18 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     if (filled && f && filled.id === f.id) return;
     const untouched = !!filled && filled.auto && boxVals() === filled.vals;
     if (f && hasNutrition(f.per) && (untouched || NUTRIENTS.every(k => !nutIns[k].value.trim()))) {
+      const was = untouched && filled ? filled.serving : undefined;
       setPer(f.per);
-      filled = { id: f.id, auto: true, vals: boxVals() };
-    } else if (untouched) { setPer(null); filled = null; }
+      // 一份是多少：框空着（或者是上一个自动填的）才填记住的；名字又改成别的时只拿掉自己填上的
+      if (!servIn.value.trim() || servIn.value === was) servIn.value = f.serving || '';
+      filled = { id: f.id, auto: true, vals: boxVals(), serving: servIn.value };
+      est = f.estimated ? { vals: boxVals(), note: null } : null;
+    } else if (untouched) {
+      setPer(null);
+      if (filled && servIn.value === filled.serving) servIn.value = '';
+      filled = null; est = null;
+    }
+    drawSaveTo();
   }
 
   // ---------- 哪一天、哪一顿 ----------
@@ -186,6 +219,12 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
   function paintMeal() { mealBtns.forEach((b, i) => { const on = MEALS[i] === curMeal; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
   paintMeal();
   rows.meal = field(t('plan.meal'), h('div.seg.meal-seg', { role: 'group' }, mealBtns));
+  // 快速记打开的（第 18 步）：日子和这一顿已经定好，两行并成一行「12月3日 · 午饭」，点了展开成原来的两行再改
+  const whenText = fmtPlanDay(d.date, lang, { weekday: false }) + ' · ' + t('plan.meal.' + curMeal);
+  const whenBtn = compact && !prev ? h('button.link-btn.lg-when', { type: 'button', dataset: { fid: 'lg-when' }, 'aria-label': t('log.whenChange', { name: whenText }),
+    onclick: () => { whenBtn.hidden = true; rows.date.hidden = false; rows.meal.hidden = false; dateIn.focus(); } },
+  icon('calendar'), h('span', null, whenText), icon('chevDown')) : null;
+  if (whenBtn) rows.date.hidden = rows.meal.hidden = true;
 
   // ---------- 几份：−/+ 每次半份（「半碗」「吃了一块半」常有），写的不对标在下面 ----------
   const svIn = h('input.f-in.qty-in', { type: 'text', inputmode: 'decimal', value: formatQty(d.servings), autocomplete: 'off', enterkeyhint: 'done', dataset: { fid: 'lg-sv' },
@@ -201,6 +240,11 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     h('button.icon-btn.step-btn', { type: 'button', 'aria-label': t('log.svDec'), onclick: () => step(-1) }, icon('minus')),
     svIn,
     h('button.icon-btn.step-btn', { type: 'button', 'aria-label': t('log.svInc'), onclick: () => step(1) }, icon('plus'))) });
+
+  // ---------- 一份是多少（第 18 步）：只给人看，不参与计算（份数还是几份） ----------
+  const servIn = h('input.f-in.lg-serving', { type: 'text', value: d.serving || '', maxlength: SERVING_MAX, autocomplete: 'off', enterkeyhint: 'done',
+    placeholder: t('log.servingPh'), dataset: { fid: 'lg-serving' }, onkeydown: onEnter(() => save()) });
+  rows.serving = field(t('log.serving'), servIn);
 
   // ---------- 每份营养 ----------
   /** @type {Record<string, any>} */
@@ -219,6 +263,8 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
   const recipeEmpty = h('p.f-help.lg-recipe-empty', null, t('log.perRecipeEmpty'));
   // 改一条估算记下的：日历上写着「约 977 千卡」，打开了框里的数看着和自己填的一样——说一句（没算进去的那几样没记下来，不写）
   const wasEst = prev && prev.estimated ? h('p.f-help.lg-recipe-empty.est.lg-was-est', null, t('log.perWasEstimated')) : null;
+  // 常吃的、营养表的估算（第 18 步，没连食谱）：框里还是估算的数时说一句；改了就是自己填的，不再说
+  const foodEst = h('p.f-help.lg-recipe-empty.est.lg-food-est', null, t('log.perFoodEst'));
   const saveBox = h('input.atl-box', { type: 'checkbox', checked: true, dataset: { fid: 'lg-save-recipe' } });
   const saveTo = h('label.atl-check.lg-save-to', null, saveBox, h('span', null, t('log.saveToRecipe')));
   /**
@@ -245,6 +291,7 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     recipeEmpty.textContent = est ? estHint(est.note) : t('log.perRecipeEmpty');
     recipeEmpty.classList.toggle('est', !!est);
     saveTo.hidden = !show || asEstimated();
+    foodEst.hidden = !!prev || !!chosen || !asEstimated();
   }
   const sumLine = h('p.f-help.lg-sum', { 'aria-live': 'polite' });
   /** 不是 1 份：下面写合计（存的就是它：新记的是每份 × 份数；改的时候和 core 一样，没动的框照原来的合计按份数比例变） */
@@ -256,7 +303,7 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     if (sumLine.textContent !== text) sumLine.replaceChildren(...nowrapParts(text));
     sumLine.hidden = !text;
   }
-  const perBox = h('div.f-row.lg-per', null, h('h3.group-h', null, t('log.per')), recipeEmpty, wasEst,
+  const perBox = h('div.f-row.lg-per', null, h('h3.group-h', null, t('log.per')), recipeEmpty, wasEst, foodEst,
     h('div.lg-nut-grid', null, NUTRIENTS.map(k => rows[k])), sumLine, saveTo, h('p.f-help', null, t('log.perHelp')));
 
   const noteIn = h('input.f-in', { type: 'text', value: d.note || '', maxlength: 500, autocomplete: 'off', enterkeyhint: 'done', dataset: { fid: 'lg-note' }, onkeydown: onEnter(() => save()) });
@@ -264,14 +311,14 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
 
   setPer(d.per);
   if (est) est.vals = boxVals();
-  const vals = () => ({ title: q.value.trim(), chosen, date: dateIn.value, meal: curMeal, servings: svIn.value.trim(), note: noteIn.value,
+  const vals = () => ({ title: q.value.trim(), chosen, date: dateIn.value, meal: curMeal, servings: svIn.value.trim(), serving: servIn.value.trim(), note: noteIn.value,
     ...Object.fromEntries(NUTRIENTS.map(k => [k, nutIns[k].value.trim()])) });
   const init = vals();
   const changed = () => { const v = vals(); return Object.keys(init).filter(k => /** @type {any} */ (v)[k] !== /** @type {any} */ (init)[k]); };
   const dirty = () => changed().length > 0;
 
   const saveBtn = h('button.btn.primary', { type: 'button', dataset: { fid: 'lg-save' }, onclick: () => save() }, t(prev ? 'common.save' : 'plan.add'));
-  const body = h('div.form.dish-form.lg-form', null, rows.title, rows.date, rows.meal, rows.servings, perBox, rows.note,
+  const body = h('div.form.dish-form.lg-form', null, ...[whenBtn, rows.title, rows.date, rows.meal, rows.servings, rows.serving, perBox, rows.note].filter(Boolean),
     prev ? h('div.sheet-actions', null, h('button.btn.block.danger', { type: 'button', dataset: { fid: 'lg-del' }, onclick: closeThen(ctx, dirty, () => s, () => remove()) }, t('log.delete'))) : null);
   const s = ctx.sheet(body, {
     title: prev ? (prev.title.trim() || t('plan.untitled')) : t('log.add'), cls: 'dish-sheet lg-sheet',
@@ -283,7 +330,9 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
   });
   drawChosen();
   drawResults();
-  if (!prev && !chosen && !planId) q.focus();
+  // 快速记点了一行：有数的焦点给「添加」（最常见的下一步），只有名字的（「自己填」）给热量框；别的新记的给名字框
+  if (prefill) (hasNutrition(d.per) || chosen ? saveBtn : nutIns.kcal).focus();
+  else if (!prev && !chosen && !planId) q.focus();
 
   const where = (e) => ({ date: fmtPlanDay(e.date, lang), meal: t('plan.meal.' + e.meal) });
   function remove() {
@@ -297,7 +346,7 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     const per = Object.fromEntries(NUTRIENTS.map(k => [k, /** @type {any} */ (v)[k]]));
     const input = { date: v.date, meal: v.meal, title: chosen ? (r ? r.name.trim() : chosenName) : v.title, recipeId: chosen, planId: (d.planId) || null,
       servings: v.servings, per, note: v.note, saveToRecipe: !saveTo.hidden && saveBox.checked, fromFood: !chosen && filled ? filled.id : null,
-      estimated: !!chosen && asEstimated() };
+      estimated: asEstimated(), serving: chosen ? '' : v.serving };
     // 先在不改数据的情况下查一遍：有错标在那一项下面，面板不关，焦点给第一个错的
     const check = validateLogEntry(ctx.state, input);
     for (const [k, row] of Object.entries(rows)) showErr(row, check.errors[k] || null);

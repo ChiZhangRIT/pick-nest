@@ -4,6 +4,8 @@
 //   kind 'food' 的 per 是每份；'ingredient'（第 15 步：食材每 100 g 的营养、指定成表里的哪一样、一个多重）也放在这里，记饮食不碰它，
 //   规则在 core/estimate.js（saveIngredientFood、clearIngredientFood）。
 // 营养数的读法也在这里（readNutrition：输入框里的字 → 千卡整数、克一位小数；饮食记录、食谱的每人份、饮食目标共用）、乘份数 scaleNutrition。
+// 第 18 步：「一份是多少」的说明（serving：「1 个（约 182 g）」「100 g」，只给人看、不参与计算）的整理 readServing，
+//   常吃的记住它和「记住的每份是估算的」（estimated：营养表的、AI 的，没改过；下次从常吃的记照样写「约」）。
 // 写法和 memory.js 一样：直接改传进来的 state（在 ctx.mutate 里调用），记录经过 writeRecord（内容没变不盖新时间）。
 import { normName, hash64, writeRecord, normalizeNutrition, nutrValue, NUTRIENTS } from './store.js';
 import { own, isObj, str } from './util.js';
@@ -50,6 +52,19 @@ export function scaleNutrition(per, servings) {
   return /** @type {Nutrition} */ (Object.fromEntries(NUTRIENTS.map(k => [k, p[k] == null ? null : nutrValue(k, /** @type {number} */ (p[k]) * sv)])));
 }
 
+// ---------- 一份是多少（第 18 步） ----------
+/** 「一份是」最多几个字（输入框的 maxlength 也是它）：「1 包（30 g）」「一碗约 500 g」用不了这么长 */
+export const SERVING_MAX = 60;
+/**
+ * 「一份是多少」的说明整理成存的样子：不是字符串当没说（''），去掉首尾空白、连着的空白（换行）合成一个空格，最多 SERVING_MAX 个字
+ * @param {unknown} v @returns {string}
+ */
+export function readServing(v) {
+  const s = (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim();
+  const chars = [...s];
+  return chars.length > SERVING_MAX ? chars.slice(0, SERVING_MAX).join('').trim() : s;
+}
+
 // ---------- 常吃的 ----------
 /** 按名字算的 id（简繁、大小写、空白不同的是同一条） @param {unknown} name */
 export const foodId = (name) => 'f_' + hash64(normName(name));
@@ -73,21 +88,26 @@ export function foodOf(state, name) {
  * → 四样都给（空着就是删掉了）；不是从它填的（打名字时它还没同步过来、别处调用）→ 只给填了的（空着是没填，不能把记住的 190 千卡冲成没填：
  * 同一条记录，冲掉的那份更新，同步以后每台设备上都没了）；改一条旧记录 → 只给改了的。
  * use：这次是真的记了一次（uses + 1、lastAt）；改一条旧记录时只更新数，不算又吃了一次。
+ * serving（第 18 步，一份是多少）：给了字符串就照它（'' = 删掉了），没给（undefined）不动——给不给和营养框一样由调的地方定（core/log.js）。
+ * estimated：这次交了营养（per 里至少给了一样）才照这次的（营养表、AI 的没改过是 true，有一样是自己写的就是 false）；没交营养不动。
  * 同名的是食材的营养（kind 'ingredient'，第 15 步）时不盖掉它（那是每 100 g 的，混进每份的数就错了），返回 null。名字空的 → null
  * @param {State} state @param {string} name @param {Partial<Record<string, unknown>> | null} per 每份的营养（给了的几样）
- * @param {{ use?: boolean }} [opts] @param {number} [now]
+ * @param {{ use?: boolean, serving?: string, estimated?: boolean }} [opts] @param {number} [now]
  * @returns {Food | null}
  */
-export function rememberFood(state, name, per, { use = true } = {}, now = Date.now()) {
+export function rememberFood(state, name, per, { use = true, serving = undefined, estimated = undefined } = {}, now = Date.now()) {
   const nm = str(name).trim();
   if (!normName(nm)) return null;
   const id = foodId(nm), prev = own(col(state), id);
   if (prev && !prev.deleted && prev.kind !== 'food') return null;
   // 改的时候保留原来的 createdAt（不然合并时会被当成「各自从头建的」）；没有或删掉了就从头开始一条（writeRecord 保证比删除新）
   const f = prev && !prev.deleted ? structuredClone(prev)
-    : { id, name: nm, kind: 'food', per: normalizeNutrition(null), perUnit: 'serving', grams: {}, ref: null, uses: 0, lastAt: 0, createdAt: now };
+    : { id, name: nm, kind: 'food', per: normalizeNutrition(null), perUnit: 'serving', grams: {}, ref: null, serving: '', estimated: false, uses: 0, lastAt: 0, createdAt: now };
   f.name = nm;
-  if (isObj(per)) { const p = normalizeNutrition(per); for (const k of NUTRIENTS) if (own(per, k) !== undefined) f.per[k] = p[k]; }
+  let gave = false;
+  if (isObj(per)) { const p = normalizeNutrition(per); for (const k of NUTRIENTS) if (own(per, k) !== undefined) { f.per[k] = p[k]; gave = true; } }
+  if (typeof serving === 'string') f.serving = readServing(serving);
+  if (gave && typeof estimated === 'boolean') f.estimated = estimated && hasNutrition(f.per);
   if (use) { f.uses = (f.uses || 0) + 1; f.lastAt = now; }
   return /** @type {Food} */ (writeRecord(state, 'foods', f, now));
 }

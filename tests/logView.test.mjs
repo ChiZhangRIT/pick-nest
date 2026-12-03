@@ -8,6 +8,7 @@ import * as recipeView from '../src/views/recipe.js';
 import * as editView from '../src/views/recipeEdit.js';
 import * as settingsView from '../src/views/settings.js';
 import { weekAvgLine } from '../src/ui/dayLog.js';
+import { logSheet } from '../src/ui/logSheet.js';
 import * as state from '../src/core/state.js';
 import { saveRecipe } from '../src/core/recipes.js';
 import { addEntry } from '../src/core/plan.js';
@@ -45,7 +46,7 @@ function setup({ lang = 'zh-Hans' } = {}) {
   const dom = installDom();
   setLang(lang);
   state.load({ storage: null });
-  planView.resetPlanView();
+  planView.resetPlanView('week');            // 第 18 步起新打开是今天的日视图：这里测的是一周的卡片
   let ids = {};
   state.mutate(s => { ids = seed(s) || {}; });
   const env = { ...dom, ids, toasts: [], navs: [], sheets: [], confirms: [], answer: true, handle: null, storage: fakeStorage() };
@@ -131,14 +132,31 @@ test('日历的一天：吃了什么按顿列出（几份、营养素、没填�
   } finally { env.done(); }
 });
 
-test('计划里的菜「吃了」：食谱已经选好、1 份、营养是食谱的每人份；改成 1.5 份下面写合计；添加以后能撤销，那道菜标「已记」', async () => {
+test('计划里的菜「吃了」（一周的卡片，和日视图一样）：一下就记 1 份、食谱的每人份，不开面板；提示条能撤销、焦点给记上的那一条，那道菜标「已记」、还能再记一份', async () => {
   const env = setup();
   try {
     const main = env.mount(planView, { name: 'plan' });
     const eat = fid(dayEl(main, TODAY), 'pd-eat-' + env.ids.pHsr);
     assert.equal(eat.attrs['aria-label'], '吃了「红烧肉」，记下来');
     await eat.click();
-    const sh = env.sheet();
+    assert.equal(env.sheets.length, 0, '不开面板');
+    const [e] = logOn(S(), TODAY);
+    assert.deepEqual([e.title, e.servings, e.kcal, e.fat, e.planId, e.recipeId, e.meal], ['红烧肉', 1, 620, 50, env.ids.pHsr, env.ids.hsr, 'dinner']);
+    assert.deepEqual(env.toasts.at(-1), { msg: '已记「红烧肉」到晚饭', undo: true });
+    assert.equal(env.doc.activeElement, fid(env.main, 'lg-' + e.id), '焦点给记上的那一条（点它改份数）');
+    await settle();
+    assert.equal(byCls(dayEl(env.main, TODAY), 'pd-logged').textContent, '已记');
+    assert.ok(fid(dayEl(env.main, TODAY), 'pd-eat-' + env.ids.pHsr), '一周的卡片里还能再记一份（两个人分着吃、第二天吃剩的）');
+    state.undo();
+    assert.equal(logOn(S(), TODAY).length, 0, '撤销');
+  } finally { env.done(); }
+});
+
+test('计划里的菜的面板（logSheet 的 planId：一个数也没有、估算要先看一眼时「吃了」打开的）：食谱已经选好、1 份、营养是食谱的每人份；改成 1.5 份下面写合计；添加以后能撤销', async () => {
+  const env = setup();
+  try {
+    env.mount(planView, { name: 'plan' });
+    const sh = logSheet(env.ctx, { planId: env.ids.pHsr });
     assert.equal(sh.title, '记一样吃的');
     assert.equal(byCls(sh.el, 'dish-chosen-name').textContent, '红烧肉');
     assert.deepEqual(['lg-sv', 'lg-kcal', 'lg-protein', 'lg-carbs', 'lg-fat'].map(f => fid(sh.el, f).value), ['1', '620', '22', '18', '50']);
@@ -179,9 +197,11 @@ test('食谱还没填每人份营养：说一句，「也记到食谱里」默�
     await fid(sh.el, 'lg-save').click();
     assert.deepEqual(S().data.recipes[env.ids.oat].nutrition, { kcal: 320, protein: 12.5, carbs: null, fat: null });
     assert.equal(foodOf(S(), '燕麦粥'), null, '从食谱记的不进常吃的');
+    // 食谱有了每人份：下次「吃了」一下就记上（不开面板）
+    const open = env.sheets.length;
     await fid(env.main, 'pd-eat-' + env.ids.pOat).click();
-    assert.equal(fid(env.sheet().el, 'lg-kcal').value, '320', '下次直接带上');
-    assert.equal(byCls(env.sheet().el, 'lg-save-to').hidden, true);
+    assert.equal(env.sheets.length, open, '不开面板');
+    assert.deepEqual(logOn(S(), TODAY).filter(e => e.recipeId === env.ids.oat).map(e => e.kcal), [330, 320, 320], '下次直接带上');
   } finally { env.done(); }
 });
 
@@ -320,15 +340,15 @@ test('写的名字正好是常吃的（没点它）：自动填上记住的、�
     await type(fid(sh.el, 'lg-protein'), '30');
     await fid(sh.el, 'lg-save').click();
     await settle();
+    // 下一次「吃了」：记住的有数，一下就记上（不开面板）
+    const open = env.sheets.length;
     await fid(dayEl(env.main, TODAY), 'pd-eat-' + pid).click();
-    sh = env.sheet();
-    assert.deepEqual([fid(sh.el, 'lg-kcal').value, fid(sh.el, 'lg-protein').value], ['720', '30'], '记住的带上');
-    await fid(sh.el, 'lg-save').click();
-    assert.deepEqual(logOn(S(), TODAY).filter(e => e.planId === pid).map(e => e.kcal), [720, 720]);
+    assert.equal(env.sheets.length, open, '不开面板');
+    assert.deepEqual(logOn(S(), TODAY).filter(e => e.planId === pid).map(e => [e.kcal, e.protein]), [[720, 30], [720, 30]], '记住的带上');
     assert.deepEqual([foodOf(S(), '出去吃').per.kcal, foodOf(S(), '出去吃').per.protein, foodOf(S(), '出去吃').uses], [720, 30, 2]);
-    // 从记住的填好以后自己删掉一个数：就是删掉了（这一次和常吃的都没有蛋白质）
-    await fid(dayEl(env.main, TODAY), 'pd-eat-' + pid).click();
-    sh = env.sheet();
+    // 面板（logSheet 的 planId）里也是记住的；从记住的填好以后自己删掉一个数：就是删掉了（这一次和常吃的都没有蛋白质）
+    sh = logSheet(env.ctx, { planId: pid });
+    assert.deepEqual([fid(sh.el, 'lg-kcal').value, fid(sh.el, 'lg-protein').value], ['720', '30']);
     await type(fid(sh.el, 'lg-protein'), '');
     await fid(sh.el, 'lg-save').click();
     assert.deepEqual([logOn(S(), TODAY).filter(e => e.planId === pid).at(-1).protein, foodOf(S(), '出去吃').per.protein], [null, null]);

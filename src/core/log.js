@@ -7,6 +7,8 @@
 //   没连食谱的（手动写的、常吃的、计划里只写一句的「出去吃」）记进常吃的（foods.js 的 rememberFood），下次输入时联想。
 // 营养是抄下来的：以后改了食谱的每人份、常吃的（第 15 步还有营养表），过去的记录不变（要改就改这一条）。
 // 第 15 步：连着的食谱没填每人份营养时用按食材估算的（core/estimate.js 的 recipeNutrition），记成 estimated（界面上写「约」），记的时候照样抄下来。
+// 第 18 步：一条可以带「一份是多少」的说明（serving，只给人看、不参与计算；连着食谱的没有：食谱的一份就是每人份），常吃的跟着记住它和是不是估算的；
+//   日视图每一顿右边的千卡 mealTotals。快速记的列表在 core/quickLog.js。
 // 目标在同步的设置里一样一个键 goals.kcal、goals.protein……（goalsOf / setGoals，各自按 settingsAt 合并）。日子是本地日期 'YYYY-MM-DD'（dates.js）。
 // 写法和 plan.js 一样：操作函数直接改传进来的 state（在 ctx.mutate 里调用），记录经过 writeRecord / deletedRecord。
 import { MEALS, NUTRIENTS, nutrValue, normalizeNutrition, live, writeRecord, deletedRecord, newId, setSetting } from './store.js';
@@ -15,7 +17,7 @@ import { readQty } from './parse.js';
 import { isDay, weekDays } from './dates.js';
 import { liveRecipe, SERVINGS_MAX } from './recipes.js';
 import { liveEntry } from './plan.js';
-import { rememberFood, liveFood, foodOf, filledOnly, readNutrition, scaleNutrition, hasNutrition } from './foods.js';
+import { rememberFood, liveFood, foodOf, filledOnly, readNutrition, scaleNutrition, hasNutrition, readServing, SERVING_MAX } from './foods.js';
 import { recipeNutrition } from './estimate.js';
 
 /** @typedef {import('./store.js').State} State */
@@ -23,7 +25,7 @@ import { recipeNutrition } from './estimate.js';
 /** @typedef {import('./store.js').Meal} Meal */
 /** @typedef {import('./store.js').Nutrition} Nutrition */
 
-export { MEALS, NUTRIENTS };
+export { MEALS, NUTRIENTS, SERVING_MAX };
 /** 一条最多记几份（和几人份一样） */
 export const LOG_SERVINGS_MAX = SERVINGS_MAX;
 
@@ -58,8 +60,8 @@ export function mealAt(d = new Date()) {
 // ---------- 面板一开始的样子（不改数据） ----------
 /**
  * @typedef {{ date?: unknown, meal?: unknown, title?: unknown, servings?: unknown, per?: unknown, recipeId?: unknown, planId?: unknown,
- *   note?: unknown, estimated?: unknown, saveToRecipe?: unknown, fromFood?: unknown, estNote?: { missing: string[], whole: boolean } | null }} LogInput
- * 记一样吃的面板交来的（份数、营养可以是输入框里的字）。per 是**每份**的营养，存的时候乘上份数；
+ *   note?: unknown, estimated?: unknown, saveToRecipe?: unknown, fromFood?: unknown, estNote?: { missing: string[], whole: boolean } | null, serving?: unknown }} LogInput
+ * 记一样吃的面板交来的（份数、营养可以是输入框里的字）。per 是**每份**的营养，存的时候乘上份数；serving：一份是多少（第 18 步，给人看的字）；
  * fromFood：营养框是从哪一条常吃的填好的（点了它、打的名字正好是它、计划里只写一句的）——是这次的名字那一条时，空着的框才算用户删掉了；
  * estNote：营养是估算的时候，没算进去的那几样的名字、是不是一整道（食谱没写几人份）——面板上说一句（logFromPlan / logFromRecipe 给，存的时候不看）
  */
@@ -83,27 +85,46 @@ export function logFromPlan(state, planId) {
   if (!e) return null;
   const r = liveRecipe(state, e.recipeId);
   const f = r ? null : foodOf(state, e.title);
-  const rp = r ? recipePer(state, r) : { per: f && hasNutrition(f.per) ? normalizeNutrition(f.per) : null, estimated: false, estNote: null };
+  const known = !!f && hasNutrition(f.per);
+  const rp = r ? recipePer(state, r) : { per: known ? normalizeNutrition(f.per) : null, estimated: known && f.estimated === true, estNote: null };
   return { date: e.date, meal: e.meal, title: r ? r.name.trim() : e.title.trim(), recipeId: r ? r.id : null, planId: e.id, servings: 1,
-    per: rp.per, estimated: rp.estimated, estNote: rp.estNote, fromFood: f ? f.id : null };
+    per: rp.per, estimated: rp.estimated, estNote: rp.estNote, fromFood: f ? f.id : null, serving: f ? f.serving || '' : '' };
 }
 /** 从食谱选：1 份、食谱的每人份营养（没填的用估算的，都没有空着）。食谱不在了 → null @param {State} state @param {string} recipeId @returns {LogInput | null} */
 export function logFromRecipe(state, recipeId) {
   const r = liveRecipe(state, recipeId);
   return r ? { title: r.name.trim(), recipeId: r.id, servings: 1, ...recipePer(state, r) } : null;
 }
-/** 从常吃的选：1 份、记住的每份营养 @param {State} state @param {string} foodId @returns {LogInput | null} */
+/**
+ * 从常吃的选：1 份、记住的每份营养、一份是多少；记住的是估算的（营养表、AI 的，第 18 步）带着 estimated（面板上照样写「约」，没改过照旧记成估算的）
+ * @param {State} state @param {string} foodId @returns {LogInput | null}
+ */
 export function logFromFood(state, foodId) {
   const f = liveFood(state, foodId);
-  return f ? { title: f.name, recipeId: null, servings: 1, per: normalizeNutrition(f.per), fromFood: f.id } : null;
+  if (!f) return null;
+  const per = normalizeNutrition(f.per);
+  return { title: f.name, recipeId: null, servings: 1, per, fromFood: f.id, serving: f.serving || '', estimated: f.estimated === true && hasNutrition(per) };
+}
+
+/**
+ * 能不能一下就记上（第 18 步：日历里计划的菜「吃了」、快速记的「＋」不开面板，马上记 1 份）：至少有一个数，而且不是要先看一眼的估算——
+ * 一整道菜（食谱没写几人份，估算的是一整锅，记成 1 份就是整锅都吃了）、有没算进去的食材（「卤鸡腿」的鸡腿不知道一个多重，
+ * 框里的 28 千卡只是生抽和冰糖的）。不能的打开面板：面板上说是一整道、哪几样没算进去（estNote），一个数也没有的在那儿填
+ * @param {LogInput | null | undefined} input @returns {boolean}
+ */
+export function quickReady(input) {
+  if (!input || !hasNutrition(input.per)) return false;
+  const n = input.estNote;
+  return !(n && (n.whole || (Array.isArray(n.missing) && n.missing.length > 0)));
 }
 
 // ---------- 记、改、删 ----------
 /**
  * 检查一条：日子要是真的日子；名字不能空（连着食谱没写名字的用食谱的名字）；份数空着是 1 份，不然 0 < n ≤ 99；营养见 readNutrition（每份）。
- * 连着的食谱已经删了：照样能记（名字是抄下来的），只是不再连着。错误是文案的键（errors.date / title / servings / kcal / protein / carbs / fat）
+ * 连着的食谱已经删了：照样能记（名字是抄下来的），只是不再连着。错误是文案的键（errors.date / title / servings / kcal / protein / carbs / fat）。
+ * 一份是多少（serving）：readServing 整理（去空白、最多 SERVING_MAX 个字，不报错）；连着食谱的一律 ''（食谱的一份就是每人份）
  * @param {State} state @param {LogInput} input
- * @returns {{ ok: boolean, clean: { date: string, meal: Meal, title: string, servings: number, per: Nutrition, recipeId: string | null, planId: string | null, note: string, estimated: boolean }, errors: Record<string, string> }}
+ * @returns {{ ok: boolean, clean: { date: string, meal: Meal, title: string, servings: number, per: Nutrition, recipeId: string | null, planId: string | null, note: string, estimated: boolean, serving: string }, errors: Record<string, string> }}
  */
 export function validateLogEntry(state, input) {
   /** @type {Record<string, string>} */
@@ -121,7 +142,8 @@ export function validateLogEntry(state, input) {
   Object.assign(errors, nut.errors);
   const planId = typeof input.planId === 'string' && input.planId ? input.planId : null;
   return { ok: !Object.keys(errors).length,
-    clean: { date, meal, title, servings, per: nut.value, recipeId: r ? r.id : null, planId, note: str(input.note), estimated: input.estimated === true && hasNutrition(nut.value) }, errors };
+    clean: { date, meal, title, servings, per: nut.value, recipeId: r ? r.id : null, planId, note: str(input.note), estimated: input.estimated === true && hasNutrition(nut.value),
+      serving: r ? '' : readServing(input.serving) }, errors };
 }
 /** 放到这一天这一顿的最后 @param {State} state @param {string} date @param {string} meal @param {string | null} [except] */
 function nextOrder(state, date, meal, except = null) {
@@ -133,7 +155,8 @@ function nextOrder(state, date, meal, except = null) {
 /**
  * 记一样吃的。营养存的是合计（每份 × 份数，乘完再整理：千卡整数、克一位小数）——记的时候抄下来，以后改了食谱、常吃的也不变。
  * 没连食谱的记进常吃的（这次的名字和每份营养，uses + 1）：营养框是从这个名字的那一条填好的（fromFood）→ 四样都照这次的（空着是删掉了）；
- * 不是 → 只记填了的，没填的留着记住的；名字就是常吃的、一个数也没填 = 和点了它一样，这一条用记住的每份。
+ * 不是 → 只记填了的，没填的留着记住的；名字就是常吃的、一个数也没填 = 和点了它一样，这一条用记住的每份（还有一份是多少、是不是估算的）。
+ * 一份是多少（第 18 步）跟着同一条规矩：从这一条填好的 → 照这次的（空着 = 删掉了）；不是 → 只在写了时记。是不是估算的照这次交的营养。
  * 连着食谱、食谱还没填每人份、这次填了、saveToRecipe 是 true：也记到食谱上（下次「吃了」直接带上；已经填了的不改）。
  * 这次的数是估算的、没改过（estimated）不记到食谱上：食谱没填的本来就用估算，抄成手动的以后改了食材、指定了食材也不跟着变了。有错什么也不改
  * @param {State} state @param {LogInput} input @param {number} [now]
@@ -146,8 +169,12 @@ export function addLogEntry(state, input, now = Date.now()) {
   let foodId = null;
   if (!c.recipeId) {
     const known = foodOf(state, c.title), filled = !!known && input.fromFood === known.id;
-    if (known && !filled && !hasNutrition(c.per)) c.per = /** @type {Nutrition} */ (normalizeNutrition(known.per));
-    const f = rememberFood(state, c.title, filled ? c.per : filledOnly(c.per), { use: true }, now);
+    if (known && !filled && !hasNutrition(c.per)) {
+      c.per = /** @type {Nutrition} */ (normalizeNutrition(known.per));
+      c.estimated = known.estimated === true && hasNutrition(c.per);
+      if (!c.serving) c.serving = known.serving || '';
+    }
+    const f = rememberFood(state, c.title, filled ? c.per : filledOnly(c.per), { use: true, serving: filled || c.serving ? c.serving : undefined, estimated: c.estimated }, now);
     foodId = f ? f.id : null;
   } else if (input.saveToRecipe === true && !c.estimated && hasNutrition(c.per)) {
     const r = liveRecipe(state, c.recipeId);
@@ -156,7 +183,7 @@ export function addLogEntry(state, input, now = Date.now()) {
   const id = newId('e_');
   const entry = /** @type {LogEntry} */ (writeRecord(state, 'log', {
     id, createdAt: now, date: c.date, meal: c.meal, title: c.title, servings: c.servings, ...scaleNutrition(c.per, c.servings),
-    recipeId: c.recipeId, planId: c.planId, foodId, estimated: c.estimated, note: c.note, order: nextOrder(state, c.date, c.meal),
+    recipeId: c.recipeId, planId: c.planId, foodId, estimated: c.estimated, note: c.note, order: nextOrder(state, c.date, c.meal), serving: c.serving,
   }, now));
   return { ok: true, id, entry };
 }
@@ -180,11 +207,11 @@ export function editedTotals(prev, servings, per) {
 }
 
 /**
- * 改一条（点一条打开的面板的「保存」）：patch 只放改了的（date、meal、title、servings、per、note；per 里也只放改了的那几样，空的 = 清掉）。
+ * 改一条（点一条打开的面板的「保存」）：patch 只放改了的（date、meal、title、servings、per、note、serving；per 里也只放改了的那几样，空的 = 清掉）。
  * 合计见 editedTotals：改了的那几样 = 新的每份 × 份数，别的照原来的（份数变了按比例变）；都没给 → 合计不动。
  * 换了日子或哪一顿 = 挪过去（排在那一顿的最后）。连着的食谱、计划不改（是哪道菜记下的就是哪道）。
  * 没连食谱的改了名字或营养：常吃的跟着更新（多半是记错了在改），不算又吃了一次——只改了营养的只改那几样（别的可能已经在别处改过了）；
- * 改了名字的，这一条填了的每份都记到新名字上
+ * 改了名字的，这一条填了的每份都记到新名字上。一份是多少（第 18 步）：改了才给常吃的，改了名字的这一条写着的也记到新名字上；连着食谱的不改（一直是 ''）
  * @param {State} state @param {string} id @param {LogInput} patch @param {number} [now]
  * @returns {{ ok: true, entry: LogEntry } | { ok: false, errors: Record<string, string> }}
  */
@@ -192,9 +219,10 @@ export function editLogEntry(state, id, patch, now = Date.now()) {
   const prev = liveLog(state, id);
   if (!prev) return { ok: false, errors: { entry: 'log.err.gone' } };
   const given = isObj(patch.per) ? NUTRIENTS.filter(k => own(patch.per, k) !== undefined) : [];
-  const v = validateLogEntry(state, { date: prev.date, meal: prev.meal, title: prev.title, servings: prev.servings, note: prev.note, ...patch, recipeId: null, per: given.length ? patch.per : null });
+  const v = validateLogEntry(state, { date: prev.date, meal: prev.meal, title: prev.title, servings: prev.servings, note: prev.note, serving: prev.serving, ...patch, recipeId: null, per: given.length ? patch.per : null });
   if (!v.ok) return { ok: false, errors: v.errors };
   const c = v.clean;
+  const servingChanged = !prev.recipeId && own(patch, 'serving') !== undefined && c.serving !== (prev.serving || '');
   /** @type {Record<string, number | null>} 改了的那几样的每份（读好、整理过的） */
   const per = Object.fromEntries(given.map(k => [k, c.per[k]]));
   const totals = editedTotals(prev, c.servings, per);
@@ -202,10 +230,13 @@ export function editLogEntry(state, id, patch, now = Date.now()) {
   const next = { ...prev, date: c.date, meal: c.meal, title: c.title, servings: c.servings, note: c.note, ...totals };
   // 自己改了营养：就是自己填的数了，不再是估算（第 15 步的估算带 estimated 进来）
   if (given.length) next.estimated = c.estimated;
+  if (servingChanged) next.serving = c.serving;
   if (next.date !== prev.date || next.meal !== prev.meal) next.order = nextOrder(state, next.date, next.meal, id);
-  if (!prev.recipeId && (given.length || c.title !== prev.title)) {
-    const each = c.title !== prev.title ? filledOnly(perServing(/** @type {LogEntry} */ (next))) : {};
-    const f = rememberFood(state, c.title, { ...each, ...per }, { use: false }, now);
+  const renamed = c.title !== prev.title;
+  if (!prev.recipeId && (given.length || renamed || servingChanged)) {
+    const each = renamed ? filledOnly(perServing(/** @type {LogEntry} */ (next))) : {};
+    const serving = servingChanged || (renamed && next.serving) ? next.serving : undefined;
+    const f = rememberFood(state, c.title, { ...each, ...per }, { use: false, serving, estimated: next.estimated === true }, now);
     next.foodId = f ? f.id : null;
   }
   return { ok: true, entry: /** @type {LogEntry} */ (writeRecord(state, 'log', next, now)) };
@@ -239,6 +270,14 @@ export function sumEntries(entries) {
 }
 /** 这一天的合计 @param {State} state @param {string} day */
 export const dayTotals = (state, day) => sumEntries(logOn(state, day));
+/**
+ * 按顿合计（第 18 步，日视图每一顿右边的千卡）：MEALS 的顺序，四顿都有；没记的那一顿 entries 是空的、totals 是 sumEntries([])
+ * @param {State} state @param {string} day @returns {{ meal: Meal, entries: LogEntry[], totals: Totals }[]}
+ */
+export function mealTotals(state, day) {
+  const all = logOn(state, day);
+  return MEALS.map(meal => { const entries = all.filter(e => e.meal === meal); return { meal, entries, totals: sumEntries(entries) }; });
+}
 /** 月历：from 到 to 每天的合计（记了的日子才有） @param {State} state @param {string} from @param {string} to @returns {Map<string, Totals>} */
 export function totalsByDay(state, from, to) {
   /** @type {Map<string, LogEntry[]>} */

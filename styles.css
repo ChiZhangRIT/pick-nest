@@ -926,7 +926,10 @@ body[data-layout="phone"][data-tabs="1"] .plan-day { scroll-margin-bottom: calc(
 .lg-add { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 2px; font-size: 14px; }
 .lg-add .ic { width: 18px; height: 18px; }
 .lg-row .pd-sub { white-space: normal; }   /* 几份 · 三样营养素放不下一行：折行，不省略成「脂…」 */
-.lg-nw, .lg-dot { white-space: nowrap; }   /* lg-dot：「 ·」的点和前面的空格连着，只在点后面折 */
+.lg-nw { white-space: nowrap; }
+/* lg-dot：「 ·」的点和前面的空格连着，只在点后面折。pre 不是 nowrap：nowrap 里打头的空格 WebKit 当成能挂在行尾的，
+   一行算成放得下、点却挤出去 2–3 px，.pd-sub 的省略号就出在数中间（「蛋白 1.…」）；pre 的空格实打实占地方，放不下就整段折到下一行 */
+.lg-dot { white-space: pre; }
 .lg-list .lg-row { align-items: flex-start; min-height: 50px; }
 .lg-row.go::after { align-self: center; }
 .lg-kcal { flex: none; align-self: center; color: var(--ink-2); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -968,6 +971,63 @@ body[data-layout="phone"][data-tabs="1"] .plan-day { scroll-margin-bottom: calc(
 .pm-kcal { min-height: 13px; color: var(--muted); font-size: 10.5px; font-weight: 600; line-height: 1.2; letter-spacing: -.01em; }
 .pm-kcal.over { color: var(--warn); }
 .pm-cell.out .pm-kcal { color: var(--faint); }
+/* 第 18 步：日视图（像 MyFitnessPal 的「Today」）。上面一张合计卡：热量一大行（吃了 / 目标，右边还剩 / 超了）、粗一点的进度条，下面蛋白质 / 碳水 / 脂肪三格；
+   再下面早饭 / 午饭 / 晚饭 / 加餐一块一块：名字、这一顿的千卡、右边「＋ 记」，下面记过的、计划的菜（日历图标、「吃了」/「已记」）；最下面「＋ 安排一道菜」 */
+.dv-sum { margin-top: 10px; padding: 14px 16px 14px; border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-card); font-variant-numeric: tabular-nums; }
+.dv-sum-top { display: flex; align-items: baseline; gap: 10px; }
+.dv-sum-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.dv-sum-left { margin-left: auto; color: var(--accent-text); font-size: 14px; font-weight: 650; white-space: nowrap; }
+.dv-sum-left.over { color: var(--warn); }
+.dv-sum-kcal { margin-top: 2px; font-size: 26px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.dv-sum > .lg-bar { height: 8px; margin-top: 10px; border-radius: 4px; }
+.dv-sum > .lg-bar > span { border-radius: 4px; }
+.dv-macs { margin-top: 14px; }
+.dv-macs .lg-mac-val { font-size: 14.5px; font-weight: 600; }
+.dv-macs .lg-bar { height: 4px; margin-top: 5px; }
+.dv-goals { display: inline-flex; align-items: center; min-height: 44px; margin: 4px 0 -10px; font-size: 13.5px; font-weight: 600; }
+.dv-meal { margin-top: 16px; scroll-margin: calc(52px + var(--top-inset)) 0 calc(16px + env(safe-area-inset-bottom)); }
+/* 新打开日历滚到现在这一顿（land，nearest）：停在底栏上面 */
+body[data-layout="phone"][data-tabs="1"] .dv-meal { scroll-margin-bottom: calc(76px + env(safe-area-inset-bottom)); }
+.dv-meal-head { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-left: 4px; }
+.dv-meal-name { margin: 0; font-size: 17px; font-weight: 650; }
+.dv-meal-kcal { color: var(--muted); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dv-log { flex: none; margin-left: auto; gap: 2px; padding-left: 8px; color: var(--accent-text); font-weight: 600; }
+.dv-log .ic { width: 18px; height: 18px; stroke-width: 2.2; }
+.dv-list { margin-top: 2px; }
+.dv-dish { align-items: center; }
+.dv-plan-ic { flex: none; width: 20px; height: 20px; color: var(--muted); }
+.dv-dish .pd-name.plain { color: var(--ink-2); }
+.dv-plan-add { margin-top: 22px; color: var(--accent-text); font-weight: 600; }
+.dv-plan-add .ic { width: 20px; height: 20px; }
+/* 快速记的面板：哪一天、搜索框，下面一组一组（最近、常吃的 / 食谱、营养表），每一行右边一个「＋」（点的地方 44 px），记了打个勾。
+   面板一直这么高（不跟着搜到几样变）：搜索框钉在上面不跳，iPhone 键盘弹起来时结果从框下面往下排、在键盘上面看得到（矮的面板贴着底，键盘一来整个被挡住）；
+   哪一天和搜索框吸在面板顶上，往下翻结果也看得到 */
+dialog.sheet.ql-sheet { height: min(640px, 88dvh); }
+@media (max-width: 719px) { dialog.sheet.ql-sheet { height: 92vh; height: min(92dvh, calc(100dvh - var(--top-inset))); } }
+dialog.ql-sheet .sheet-body { flex: 1; padding-top: 0; }
+.ql-top { position: sticky; top: 0; z-index: 2; margin: 0 -20px; padding: 4px 20px 2px; background: var(--card); }
+.ql-when { margin: -4px 2px 10px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.ql-group .group-h { margin: 18px 4px 6px; }
+.ql-row { position: relative; display: flex; align-items: center; }
+.ql-row + .ql-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--line); z-index: 1; }
+.ql-open { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 52px; padding: 8px 6px 8px 16px; border: 0; background: none; color: var(--ink); text-align: left; }
+.ql-open:hover { background: var(--fill); }
+.ql-name { font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.ql-meta { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.ql-add { position: relative; flex: none; margin-right: 4px; color: var(--accent-text); }
+.ql-add .ic { width: 24px; height: 24px; stroke-width: 2.2; }
+/* 记上了：绿底的圆里一个勾（一会儿变回「＋」） */
+.ql-add.done { color: var(--on-accent); }
+.ql-add.done::before { content: ""; position: absolute; width: 32px; height: 32px; border-radius: 50%; background: var(--accent); }
+.ql-add.done .ic { position: relative; }
+.ql-own { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; color: var(--accent-text); font-weight: 550; }
+.ql-own .ic { width: 20px; height: 20px; }
+.ql-own-list { margin-top: 18px; }
+.ql-empty { margin: 14px 4px 4px; line-height: 1.6; }
+/* 详细面板从快速记打开：日子和这一顿并成的一行（点了展开） */
+.lg-when { display: inline-flex; align-items: center; gap: 6px; margin: -6px 0 2px; padding: 6px 2px; font-size: 15px; }
+.lg-when .ic { width: 18px; height: 18px; }
+.lg-when .ic-chevDown { width: 16px; height: 16px; color: var(--muted); }
 /* 加一道菜：选好的那道（「换一道」），或者搜索框 + 搜到的食谱（框里能滚，日子、哪一顿不会被挤到很下面） */
 /* 几人份那一项和「没写几人份」的那句只出现一个（另一个 hidden 也还在中间）：.f-row + .f-row 接不上，按「前面有东西」留空 */
 .dish-form > * + .f-row, .dish-form > * + .f-help { margin-top: 16px; }

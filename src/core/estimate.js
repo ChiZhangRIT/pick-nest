@@ -262,7 +262,7 @@ export function ingredientRecord(state, name, input, now = Date.now()) {
   const born = dead && Number(dead.createdAt) >= 0 ? Number(dead.createdAt) : now;
   /** @type {Record<string, any>} */
   const rec = prev && prev.kind === 'ingredient' ? structuredClone(prev)
-    : prev ? { ...structuredClone(prev), kind: 'ingredient', perUnit: '100g', per: normalizeNutrition(null), grams: {}, ref: null }
+    : prev ? { ...structuredClone(prev), kind: 'ingredient', perUnit: '100g', per: normalizeNutrition(null), grams: {}, ref: null, serving: '', estimated: false }
     : { id, name: key, kind: 'ingredient', per: normalizeNutrition(null), perUnit: '100g', grams: {}, ref: null, uses: 0, lastAt: 0, createdAt: born };
   rec.name = key;
   if (ref !== undefined) { rec.ref = ref; rec.per = normalizeNutrition(null); }

@@ -3,9 +3,9 @@
 // 所以「今天」「昨天」这几个字写在这里，不进文案表。中文用 24 小时制，英文用 AM / PM。
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WORDS = {
-  'zh-Hans': { today: '今天', yesterday: '昨天' },
-  'zh-Hant-TW': { today: '今天', yesterday: '昨天' },
-  en: { today: 'Today', yesterday: 'Yesterday' },
+  'zh-Hans': { today: '今天', yesterday: '昨天', tomorrow: '明天' },
+  'zh-Hant-TW': { today: '今天', yesterday: '昨天', tomorrow: '明天' },
+  en: { today: 'Today', yesterday: 'Yesterday', tomorrow: 'Tomorrow' },
 };
 const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
 const isEn = (/** @type {string} */ lang) => lang === 'en';
@@ -187,4 +187,17 @@ export function fmtMonth(s, lang = 'zh-Hans') {
   const p = parseDay(s);
   if (!p) return '';
   return isEn(lang) ? `${MONTHS_LONG[p[1] - 1]} ${p[0]}` : `${p[0]}年${p[1]}月`;
+}
+/**
+ * 日视图的标题（第 18 步）：今天 · 12月3日 / 昨天 · 12月2日 / 明天 · 12月4日 / 周五 · 12月5日（Today · Dec 3 / Fri · Dec 5）；不在今年的带年份。
+ * 前后三天说「今天」「昨天」「明天」：记饮食时最常看的就是这几天，一眼认得出；再远的写星期几
+ * @param {string} s @param {string} [lang] @param {number} [now]
+ */
+export function fmtDayTitle(s, lang = 'zh-Hans', now = Date.now()) {
+  const p = parseDay(s);
+  if (!p) return '';
+  const today = todayDay(now), d = dayDiff(today, s);
+  const w = WORDS[/** @type {keyof typeof WORDS} */ (lang)] || WORDS['zh-Hans'];
+  const head = d === 0 ? w.today : d === -1 ? w.yesterday : d === 1 ? w.tomorrow : weekdayName(s, lang);
+  return `${head} · ${fmtPlanDay(s, lang, { weekday: false, year: p[0] !== +today.slice(0, 4) })}`;
 }

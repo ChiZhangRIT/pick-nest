@@ -222,13 +222,15 @@ test('买过的按来源、按谁知道的那次购买晚来认：同一道菜�
 });
 
 // ---------- foods（第三版：常吃的，按名字算 id，和 memory 一样各自从头建的补字段）----------
-// 照实际的样子编：每份的营养有的填了有的没填，偶尔是食材的营养（每 100 g，和每份的不互相补），单位重量、次数、最近一次
+// 照实际的样子编：每份的营养有的填了有的没填，偶尔是食材的营养（每 100 g，和每份的不互相补），单位重量、次数、最近一次、一份是多少、是不是估算的
 function foodMaker(rnd) {
   const pickOf = a => a[Math.floor(rnd() * a.length)];
   const per = () => Object.fromEntries(['kcal', 'protein', 'carbs', 'fat'].map(k => [k, pickOf([null, null, 5, 190, 7.5])]));
   return (created = pickOf([1000, 2000, 3000])) => ensureSeeds(normalizeState({ app: 'picknest', v: 1, data: { foods: { f_x: {
     id: 'f_x', name: pickOf(['拿铁', '拿鐵']), kind: rnd() < 0.15 ? 'ingredient' : 'food', per: per(),
     grams: Object.fromEntries(pickOf([[], [['杯', 350]], [['杯', 400], ['小杯', 240]]])), ref: pickOf([null, null, 'usda:1']),
+    // 第 18 步：一份是多少、记住的每份是不是估算的（较新那条一个数也没有、数都是从另一条补来的时跟着另一条）
+    serving: pickOf(['', '', '1 杯', '1 个（约 182 g）']), estimated: rnd() < 0.3,
     uses: Math.floor(rnd() * 5), lastAt: Math.floor(rnd() * 5000), createdAt: created, updatedAt: created + 100 * Math.floor(rnd() * 30),
     ...(rnd() < 0.1 ? { deleted: true, deletedAt: created + 50 } : {}),
   } } } }));
