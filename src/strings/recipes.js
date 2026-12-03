@@ -72,8 +72,9 @@ export const STRINGS = {
     'rcp.tagRename': '改名', 'rcp.tagRenameFor': '给「{name}」改名', 'rcp.tagRenameHelp': '用到它的食谱一起改。改成这一组里已有的名字，两个就合成一个。',
     'rcp.tagRenamed': '已把「{name}」改成「{to}」', 'rcp.tagMerged': '已把「{name}」合并到「{to}」', 'rcp.err.tagSame': '和原来的一样',
     'rcp.tagDeleteFor': '删除「{name}」', 'rcp.tagDelTitle': '删除标签「{name}」？', 'rcp.tagDelMsg': '{n} 道食谱上的这个标签会去掉，食谱本身不删。', 'rcp.tagDeleted': '已删除标签「{name}」',
-    'rcp.tagUnused': '没用到的预设', 'rcp.tagHide': '不在选项里显示', 'rcp.tagHideFor': '「{name}」不在选项里显示', 'rcp.tagShow': '恢复', 'rcp.tagShowFor': '「{name}」恢复显示在选项里',
-    'rcp.tagHidden': '不在选项里', 'rcp.tagUnusedHelp': '预设的标签在编辑食谱时列在选项里。不想看到的可以不显示，以后随时恢复。',
+    'rcp.tagDelMsgPreset': '{n} 道食谱上的这个标签会去掉，食谱本身不删。编辑食谱时也不再列出它，在「已删除的」里能恢复。',
+    'rcp.tagUnused': '没用到的预设', 'rcp.tagDeletedN': '已删除的（{n}）', 'rcp.tagRestored': '已恢复「{name}」',
+    'rcp.tagUnusedHelp': '预设的标签在编辑食谱时列在选项里。删掉的不再列出来，在「已删除的」里随时能恢复（只是又列在选项里，不会加回食谱上）。',
   },
 
   'zh-Hant-TW': {
@@ -139,8 +140,9 @@ export const STRINGS = {
     'rcp.tagRename': '改名', 'rcp.tagRenameFor': '幫「{name}」改名', 'rcp.tagRenameHelp': '用到它的食譜一起改。改成這一組裡已有的名稱，兩個就合併成一個。',
     'rcp.tagRenamed': '已把「{name}」改成「{to}」', 'rcp.tagMerged': '已把「{name}」合併到「{to}」', 'rcp.err.tagSame': '和原本的一樣',
     'rcp.tagDeleteFor': '刪除「{name}」', 'rcp.tagDelTitle': '刪除標籤「{name}」？', 'rcp.tagDelMsg': '{n} 道食譜上的這個標籤會拿掉，食譜本身不刪除。', 'rcp.tagDeleted': '已刪除標籤「{name}」',
-    'rcp.tagUnused': '沒用到的預設', 'rcp.tagHide': '不在選項裡顯示', 'rcp.tagHideFor': '「{name}」不在選項裡顯示', 'rcp.tagShow': '恢復', 'rcp.tagShowFor': '「{name}」恢復在選項裡顯示',
-    'rcp.tagHidden': '不在選項裡', 'rcp.tagUnusedHelp': '預設的標籤在編輯食譜時列在選項裡。不想看到的可以不顯示，之後隨時恢復。',
+    'rcp.tagDelMsgPreset': '{n} 道食譜上的這個標籤會拿掉，食譜本身不刪除。編輯食譜時也不會再列出它，可以在「已刪除的」裡還原。',
+    'rcp.tagUnused': '沒用到的預設', 'rcp.tagDeletedN': '已刪除的（{n}）', 'rcp.tagRestored': '已還原「{name}」',
+    'rcp.tagUnusedHelp': '預設的標籤在編輯食譜時列在選項裡。刪除的不會再列出來，隨時可以在「已刪除的」裡還原（只是重新列在選項裡，不會加回食譜上）。',
   },
 
   en: {
@@ -213,7 +215,9 @@ export const STRINGS = {
     'rcp.tagRenamed': 'Renamed “{name}” to “{to}”', 'rcp.tagMerged': 'Merged “{name}” into “{to}”', 'rcp.err.tagSame': 'That’s the same name',
     'rcp.tagDeleteFor': 'Delete “{name}”', 'rcp.tagDelTitle': 'Delete the tag “{name}”?',
     'rcp.tagDelMsg': en('It will be removed from {n} recipe. The recipe itself stays.', 'It will be removed from {n} recipes. The recipes themselves stay.'), 'rcp.tagDeleted': 'Deleted the tag “{name}”',
-    'rcp.tagUnused': 'Presets Not in Use', 'rcp.tagHide': 'Hide from Options', 'rcp.tagHideFor': 'Hide “{name}” from options', 'rcp.tagShow': 'Restore', 'rcp.tagShowFor': 'Show “{name}” in options again',
-    'rcp.tagHidden': 'Hidden', 'rcp.tagUnusedHelp': 'Preset tags are offered as options when you edit a recipe. Hide the ones you don’t want; you can restore them anytime.',
+    'rcp.tagDelMsgPreset': en('It will be removed from {n} recipe and no longer offered when you edit recipes; you can restore it under “Deleted”. The recipe itself stays.',
+      'It will be removed from {n} recipes and no longer offered when you edit recipes; you can restore it under “Deleted”. The recipes themselves stay.'),
+    'rcp.tagUnused': 'Presets Not in Use', 'rcp.tagDeletedN': 'Deleted ({n})', 'rcp.tagRestored': 'Restored “{name}”',
+    'rcp.tagUnusedHelp': 'Preset tags are offered as options when you edit a recipe. Deleted ones aren’t offered any more; restore them anytime under “Deleted” (that only offers them again — it doesn’t add them back to recipes).',
   },
 };

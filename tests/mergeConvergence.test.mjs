@@ -4,6 +4,7 @@ import { mergeStates, normalizeState, canon, ensureSeeds, blankState } from '../
 import { rememberFood, foodId } from '../src/core/foods.js';
 import { findFood } from '../src/core/nutrition.js';
 import { saveIngredientFood, clearIngredientFood, estimateRecipe } from '../src/core/estimate.js';
+import { saveRecipe, addTag, deleteTag, setTagHidden } from '../src/core/recipes.js';
 
 // 合并规则的整体性质（见 docs/DATA_MODEL.md「合并」）：items、memory、foods 各自从头建的同一条要补字段，这让合并不满足结合律，
 // 所以这里不查结合律，查真正要紧的：顺序无关、重复合并不变，以及三台设备经过同一个仓库轮流同步时会收敛、不来回上传、不丢补过来的字段。
@@ -419,5 +420,79 @@ test('合并 foods 里食材的说法：操作和同步穿插着来（用回自�
     }
     for (let r = 0; r < 2; r++) for (let i = 0; i < 3; i++) cloud = devs[i] = merged(devs[i], cloud);
     for (const d of devs) assert.equal(canon(d), canon(cloud), `第 ${k} 组：没有收敛`);
+  }
+});
+
+// ---------- 删除 / 恢复标签（管理标签）：食谱整条取较新的，删掉的预设是同步的设置里一个预设一个键（hiddenTags.<组>.<键>，按 settingsAt） ----------
+// 删一个用着的预设在一次修改里既改食谱、又写设置；恢复只写设置；编辑页又把删掉的预设写回食谱上。几台设备各做各的、穿插着同步，照样要收敛
+function tagMaker(rnd) {
+  const pickOf = a => a[Math.floor(rnd() * a.length)];
+  // 三台设备从同一份同步过的数据开始（食谱 id 一样）
+  const seed = ensureSeeds(blankState());
+  const ids = [saveRecipe(seed, null, { name: '水煮鱼', tags: { cuisine: ['川菜'], style: ['下饭', '空气炸锅'] } }, 1000).id,
+    saveRecipe(seed, null, { name: '番茄意面', tags: { cuisine: ['意式'], style: ['快手'] } }, 1000).id];
+  const base = () => ensureSeeds(normalizeState(structuredClone(seed)));
+  const TAGS = [['cuisine', '#sichuan'], ['cuisine', '#italian'], ['cuisine', '#mexican'], ['style', '#withRice'], ['style', '#quick'], ['style', '空气炸锅']];
+  /** 在一台设备上做一样：删除（用着的、没用的、自己写的）、恢复、把一个标签加回食谱上 */
+  const op = (s, at) => {
+    const [g, tag] = pickOf(TAGS), x = rnd();
+    if (x < 0.45) deleteTag(s, g, tag, at);
+    else if (x < 0.7) setTagHidden(s, g, tag, false, at);
+    else {
+      const id = pickOf(ids), r = s.data.recipes[id];
+      const add = addTag(r.tags, g, tag);
+      if (add.ok) saveRecipe(s, id, { name: r.name, tags: add.tags }, at);
+    }
+    return s;
+  };
+  return { base, op };
+}
+
+test('删除 / 恢复标签：顺序无关、重复合并结果不变（随机操作）', () => {
+  const rnd = prng(61), { base, op } = tagMaker(rnd);
+  for (let k = 0; k < 300; k++) {
+    const a = base(), b = base();
+    let at = 2000;
+    for (const s of [a, b]) for (let i = 0, n = 1 + Math.floor(rnd() * 4); i < n; i++) op(s, (at += 100 * (1 + Math.floor(rnd() * 5))));
+    const ab = merged(a, b);
+    assert.equal(canon(ab), canon(merged(b, a)), `第 ${k} 组：merge(a,b) ≠ merge(b,a)`);
+    assert.equal(canon(merged(ab, a)), canon(ab), `第 ${k} 组：再合并 a 变了`);
+    assert.equal(canon(merged(ab, b)), canon(ab), `第 ${k} 组：再合并 b 变了`);
+    assert.equal(canon(merged(ab, ab)), canon(ab), `第 ${k} 组：和自己合并变了`);
+  }
+});
+
+test('删除 / 恢复标签：三台设备操作和同步穿插着来，会收敛，每个预设删没删以最后写的那一台为准', () => {
+  const rnd = prng(67), { base, op } = tagMaker(rnd);
+  for (let k = 0; k < 200; k++) {
+    const devs = [base(), base(), base()];
+    let remote = null, at = 2000;
+    const sync = (i) => {
+      const next = remote ? merged(devs[i], remote) : devs[i];
+      devs[i] = next;
+      if (!remote || canon(next) !== canon(remote)) { remote = next; return true; }
+      return false;
+    };
+    // 先穿插着来：每一步随机一台设备做一样，或者同步一次
+    for (let step = 0; step < 12; step++) {
+      const i = Math.floor(rnd() * 3);
+      if (rnd() < 0.6) op(devs[i], (at += 100)); else sync(i);
+    }
+    // 每台设备最后写的那一刻（settingsAt），停下以后谁写得晚就是谁的
+    const keys = new Set(devs.flatMap(d => Object.keys(d.settingsAt).filter(x => x.startsWith('hiddenTags.'))));
+    const want = Object.fromEntries([...keys].map(key => {
+      const d = devs.reduce((p, c) => ((c.settingsAt[key] || 0) > (p.settingsAt[key] || 0) ? c : p));
+      return [key, d.settings[key] === true];
+    }));
+    let pushes = 0, quiet = 0, rounds = 0, last = 0;
+    while (quiet < 3 && rounds < 300) {
+      rounds++;
+      const i = quiet > 0 ? (last + 1) % 3 : Math.floor(rnd() * 3);
+      last = i;
+      if (sync(i)) { pushes++; quiet = 0; } else quiet++;
+    }
+    assert.ok(rounds < 300 && pushes <= 6, `第 ${k} 组：没有收敛或上传了 ${pushes} 次`);
+    for (const d of devs) assert.equal(canon(d), canon(remote), `第 ${k} 组：设备和云端不一样`);
+    for (const [key, hidden] of Object.entries(want)) assert.equal(remote.settings[key] === true, hidden, `第 ${k} 组：${key}`);
   }
 });

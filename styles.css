@@ -700,7 +700,7 @@ select.f-in { width: 100%; }
 .rcp-ftools { display: flex; align-items: center; gap: 0 18px; margin-top: 4px; }
 .rcp-ftools .link-btn { min-height: 36px; padding: 4px 2px; font-size: 14px; }
 .rcp-tagmgr { margin-left: auto; }
-/* 管理标签的面板（ui/tagSheet.js）：两组，每组用着的（名字、几道，右边「改名」「删除」）+ 没用到的预设（「不在选项里显示」/「恢复」） */
+/* 管理标签的面板（ui/tagSheet.js）：两组，每组用着的（名字、几道，右边「改名」「删除」）+ 没用到的预设（「删除」）+ 收着的「已删除的」（「恢复」） */
 .tm-sec > .group-h { margin: 14px 2px 8px; }
 .tm-sec:first-child > .group-h { margin-top: 4px; }
 .tm-row { flex-wrap: wrap; gap: 8px 12px; min-height: 52px; }
@@ -710,9 +710,14 @@ select.f-in { width: 100%; }
 .tm-acts { flex: none; display: flex; gap: 8px; }
 .tm-sub { margin: 14px 2px 8px; color: var(--muted); font-size: 13px; font-weight: 500; }
 .tm-row.off .tm-name { color: var(--muted); }
-/* 没用到的预设一组有十几个：行矮一点、按钮是字（不是一排框），不抢上面用着的那几行 */
-.tm-unused .tm-row { min-height: 46px; padding-top: 0; padding-bottom: 0; }
-.tm-hide { flex: none; font-size: 14px; }
+/* 没用到的预设、已删除的一组有十几个：行矮一点、按钮是字（不是一排框），不抢上面用着的那几行 */
+.tm-unused .tm-row, .tm-deleted .tm-row { min-height: 46px; padding-top: 0; padding-bottom: 0; }
+/* 两个汉字的字按钮只有 36px 宽：最少 44px 好点（这一个「删除」不问就删），字照样靠右，和没加宽时在同一个地方 */
+.tm-unused .tm-del, .tm-res { flex: none; min-width: 44px; font-size: 14px; text-align: right; }
+.tm-unused .tm-del { color: var(--danger); }
+.tm-deleted { margin-top: 10px; }
+.tm-deleted .sec-toggle { margin-left: 2px; }
+.tm-deleted .tm-list { margin-top: 2px; }
 .tm-none { margin: 0 2px; }
 .tm-help { margin: 16px 2px 0; }
 /* 没有食谱时左边的「食材替换」不画：右边的「AI 导入」「新建食谱」照样靠右 */

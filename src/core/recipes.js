@@ -4,7 +4,7 @@
 // 「加到清单」面板里的每一行（recipeLines：常备品、可选的默认不勾，清单上已有的写出来）和确认（addRecipeToList → items.js 的 addNeeds）。
 // 写法和 items.js 一样：操作函数直接改传进来的 state（页面在 ctx.mutate 里调用），记录经过 writeRecord / deletedRecord。
 // 确定性的规则，不用 AI：粘贴的食材拆不出来就整段当名字（宁可不认，也不认错），加进去以后还能改。
-// 第 11 步：标签（菜系、风格；预设存键、tagLabel 显示；tagChoices、usedTags、筛选在 searchRecipes 的 tags；管理标签：改名 / 合并、删除、预设不在选项里显示）、食材的默认顺序（ingredientGroup、sortIngredients、placeIngredients）、
+// 第 11 步：标签（菜系、风格；预设存键、tagLabel 显示；tagChoices、usedTags、筛选在 searchRecipes 的 tags；管理标签：改名 / 合并、删除（预设删掉 = 藏起来，能恢复））、食材的默认顺序（ingredientGroup、sortIngredients、placeIngredients）、
 // 重复的食材（duplicateOf、mergeIngredient）、食材替换（ingredientNames、replacePreview、replaceDuplicates、replaceIngredient）。
 // 第 12 步：成品图 photo（{ sha256, mime, w, h, bytes }）跟着 saveRecipe 存，给了才改；图片本身不在这里（core/blobStore.js、core/photo.js）。
 import { normName, writeRecord, deletedRecord, newId, live, homeLists, itemId, normalizeTags, normalizePhoto, TAG_GROUPS, GROCERY_CATEGORIES,
@@ -281,7 +281,7 @@ export function recipesUsing(state, name, collator = collatorFor('zh-Hans')) {
     .sort(byRecipeName(collator));
 }
 
-// ---------- 标签（第 11 步；预设存成键、管理标签：改名 / 合并 / 删除 / 不在选项里显示） ----------
+// ---------- 标签（第 11 步；预设存成键、管理标签：改名 / 合并 / 删除 / 恢复删掉的预设） ----------
 // 预设（RECIPE_TAG_PRESETS）存的是键 '#italian'，整理、认字在 store.js（normalizeTags、presetTagKey、tagId）；显示一律用 tagLabel
 export { RECIPE_TAG_PRESETS, isPresetTag, presetTagKey, tagId };
 /** 没给 t 的时候（测试、排序的默认）按简体写 @param {string} key */
@@ -357,8 +357,8 @@ export function usedTags(state, collator = collatorFor('zh-Hans'), t = zhT) {
 }
 
 /**
- * 编辑页一组标签里列哪些（存的值，页面用 tagLabel 写出来）：预设（按原来的顺序；「不在选项里显示」的不列）→ 别的食谱用过的（usedTags 的顺序，
- * 藏起来的预设有食谱用着也列）→ 这一道自己有、上面都没有的（mine，刚加的）；同一个（tagId）只列一个（先来的）
+ * 编辑页一组标签里列哪些（存的值，页面用 tagLabel 写出来）：预设（按原来的顺序；删掉的不列）→ 别的食谱用过的（usedTags 的顺序，
+ * 删掉的预设有食谱用着也列）→ 这一道自己有、上面都没有的（mine，刚加的）；同一个（tagId）只列一个（先来的）
  * @param {State} state @param {string} group @param {string[]} [mine] @param {Intl.Collator} [collator] @param {Translate | ((key: string) => string)} [t]
  * @returns {string[]}
  */
@@ -389,17 +389,19 @@ export function matchesTags(r, sel) {
   });
 }
 
-// 「不在选项里显示」的预设：同步的设置里一个预设一个键 hiddenTags.<组>.<键>（true 是藏起来，恢复写 null），各自按 settingsAt 合并：
-// 两台设备各藏了一个，合并以后两个都藏着（整个一份存的话，晚的那份会把另一台藏的冲掉）
+// 删掉的预设：预设的键写在代码里、旧数据里存着，删不掉，所以「删除」一个预设就是把它藏起来（不再是编辑页的选项，管理标签里列在「已删除的」）。
+// 同步的设置里一个预设一个键 hiddenTags.<组>.<键>（true 是删掉了，恢复写 null），各自按 settingsAt 合并：
+// 两台设备各删了一个，合并以后两个都删着（整个一份存的话，晚的那份会把另一台删的冲掉）。名字还叫 hidden：同步的数据里早就是这个键
 /** @param {string} group @param {string} tag 预设的键 '#…' */
 export const hiddenTagKey = (group, tag) => `hiddenTags.${group}.${String(tag).replace(/^#/, '')}`;
-/** 这个预设是不是「不在选项里显示」 @param {State} state @param {string} group @param {unknown} tag */
+/** 这个预设是不是删掉了（藏起来了） @param {State} state @param {string} group @param {unknown} tag */
 export function isTagHidden(state, group, tag) {
   const k = presetTagKey(group, tag);
   return !!k && !!state && isObj(state.settings) && own(state.settings, hiddenTagKey(group, k)) === true;
 }
 /**
- * 藏起 / 恢复一个预设（只认预设；自己写的标签只在食谱上，没有「选项」可藏）。意思没变不写（不盖新时间）。返回是否改了
+ * 藏起（删掉）/ 恢复一个预设（只认预设；自己写的标签只在食谱上，没有「选项」可藏）。意思没变不写（不盖新时间）。返回是否改了。
+ * 恢复只是又列在选项里，不会把标签加回食谱上；删掉一个预设用 deleteTag（食谱上的一起去掉）
  * @param {State} state @param {string} group @param {unknown} tag @param {boolean} hidden @param {number} [now]
  */
 export function setTagHidden(state, group, tag, hidden, now = Date.now()) {
@@ -408,22 +410,27 @@ export function setTagHidden(state, group, tag, hidden, now = Date.now()) {
   return setSetting(state, hiddenTagKey(group, k), hidden ? true : null, now);
 }
 
+/** @typedef {{ used: { tag: string, n: number, preset: boolean }[], unused: { tag: string }[], deleted: { tag: string }[] }} TagGroupOverview */
 /**
- * 管理标签的面板列什么：每组 { used: [{ tag, n, preset }]（usedTags 的顺序），unused: [{ tag, hidden }]（没有食谱用的预设，按预设的顺序）}
+ * 管理标签的面板列什么，每组：used（有食谱用着的，usedTags 的顺序；删掉的预设又有食谱用了——别的设备同步来的、编辑页自己写的——也在这里，
+ * 和别的一样能改名、删除）、unused（没有食谱用、没删的预设）、deleted（删掉的预设、没有食谱用的：「已删除的」里能恢复）；后两样按预设的顺序
  * @param {State} state @param {Intl.Collator} [collator] @param {Translate | ((key: string) => string)} [t]
+ * @returns {Record<'cuisine' | 'style', TagGroupOverview>}
  */
 export function tagOverview(state, collator = collatorFor('zh-Hans'), t = zhT) {
   const used = usedTags(state, collator, t);
-  /** @type {Record<string, { used: { tag: string, n: number, preset: boolean }[], unused: { tag: string, hidden: boolean }[] }>} */
+  /** @type {Record<string, TagGroupOverview>} */
   const out = {};
   for (const g of TAG_GROUPS) {
     const ids = new Set(used[g].map(u => tagId(g, u.name)));
+    const idle = RECIPE_TAG_PRESETS[g].map(k => '#' + k).filter(k => !ids.has(k));
     out[g] = {
       used: used[g].map(u => ({ tag: u.name, n: u.n, preset: isPresetTag(g, u.name) })),
-      unused: RECIPE_TAG_PRESETS[g].map(k => '#' + k).filter(k => !ids.has(k)).map(k => ({ tag: k, hidden: isTagHidden(state, g, k) })),
+      unused: idle.filter(k => !isTagHidden(state, g, k)).map(k => ({ tag: k })),
+      deleted: idle.filter(k => isTagHidden(state, g, k)).map(k => ({ tag: k })),
     };
   }
-  return /** @type {Record<'cuisine' | 'style', { used: { tag: string, n: number, preset: boolean }[], unused: { tag: string, hidden: boolean }[] }>} */ (out);
+  return /** @type {Record<'cuisine' | 'style', TagGroupOverview>} */ (out);
 }
 
 /** 这一组里用着这个标签的没删除的食谱 @param {State} state @param {string} group @param {unknown} tag @returns {Recipe[]} */
@@ -451,7 +458,7 @@ export function checkTagRename(state, group, from, to) {
 }
 /**
  * 改名（管理标签）：所有没删除的食谱里这个标签一起改（在原来的位置）；新名字这一道里已经有了 → 去掉旧的（合并，不会有两个）。
- * 预设改成自己写的字 / 别的预设以后，原来的预设没有食谱用了，藏起来（不然编辑页的选项里又冒出旧名字，像没改成）；撤销一起回来。
+ * 预设改成自己写的字 / 别的预设以后，原来的预设没有食谱用了，算删掉（藏起来，不然编辑页的选项里又冒出旧名字，像没改成；「已删除的」里能恢复）；撤销一起回来。
  * 一次改完（页面在一个 ctx.mutate 里调，能撤销）。返回 checkTagRename 的结果
  * @param {State} state @param {string} group @param {unknown} from @param {unknown} to @param {number} [now]
  */
@@ -470,13 +477,15 @@ export function renameTag(state, group, from, to, now = Date.now()) {
   return c;
 }
 /**
- * 删除一个标签（管理标签）：所有没删除的食谱上去掉它，食谱本身不动；预设的选项照样在（要藏另外点「不在选项里显示」）。
- * 一次改完（一个 ctx.mutate，能撤销）。返回改了几道
+ * 删除一个标签（管理标签）：所有没删除的食谱上去掉它，食谱本身不动；是预设的还从选项里拿掉（setTagHidden：键删不掉，藏起来就是删了，
+ * 不然编辑页的选项里它还在，像没删成）。没有食谱用的预设就只是藏起来。食谱、设置在一次修改里改完（页面一个 ctx.mutate，撤销一起回来）。
+ * 删掉的食谱（最近删除里）不改：恢复了还是原来的标签。返回改了几道食谱
  * @param {State} state @param {string} group @param {unknown} tag @param {number} [now]
  */
 export function deleteTag(state, group, tag, now = Date.now()) {
   const hits = recipesWithTag(state, group, tag);
   for (const r of hits) writeRecord(state, 'recipes', { ...r, tags: removeTag(r.tags, group, tag) }, now);
+  setTagHidden(state, group, tag, true, now);
   return hits.length;
 }
 

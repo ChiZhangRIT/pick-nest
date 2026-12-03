@@ -131,7 +131,7 @@ test('用到的标签：没删除的食谱里的，normName 一样算一个（�
   const P = (g) => RECIPE_TAG_PRESETS[g].map(k => '#' + k);
   assert.deepEqual(tagChoices(s, 'cuisine', ['云南菜', '川菜']), [...P('cuisine'), '云南菜'], '预设（键）→ 用过的 → 这一道刚加的，同一个只列一次');
   assert.deepEqual(tagChoices(s, 'style', []), [...P('style'), '空气炸锅']);
-  // 「不在选项里显示」的预设不列；藏了的有食谱用着照样列（在用过的那里）
+  // 删掉（藏起来）的预设不列；删掉的有食谱用着照样列（在用过的那里）
   setTagHidden(s, 'cuisine', '#mexican', true, now());
   setTagHidden(s, 'cuisine', '#hunan', true, now());
   const c = tagChoices(s, 'cuisine', []);
@@ -181,7 +181,7 @@ test('合并：标签、ordered 跟着整条（取较新的），顺序无关、
   assert.equal(canon(mergeStates(m, a)), canon(m));
 });
 
-// ---------- 管理标签：改名 / 合并 / 删除 / 不在选项里显示 ----------
+// ---------- 管理标签：改名 / 合并 / 删除 / 恢复删掉的预设 ----------
 /** 四道：水煮鱼（川菜 · 下饭、空气炸锅）、回锅肉（川菜 · 下饭）、意面（意式 · 快手）、删掉的老菜（川菜） */
 function tagged() {
   const s = seeded();
@@ -194,16 +194,19 @@ function tagged() {
 }
 const tagsOf = (s, id) => s.data.recipes[id].tags;
 
-test('管理标签列什么：每组用着的（几道，没删除的）、没食谱用的预设（藏没藏）', () => {
+test('管理标签列什么：每组用着的（几道，没删除的）、没食谱用也没删的预设、删掉的预设（「已删除的」）；删掉的预设又有食谱用了列在用着的里', () => {
   const s = tagged();
   setTagHidden(s, 'cuisine', '#mexican', true, now());
+  setTagHidden(s, 'cuisine', '#sichuan', true, now());   // 删掉以后别的设备又给食谱加上了（同步来的）：照样是用着的
   const ov = tagOverview(s);
   assert.deepEqual(ov.cuisine.used, [{ tag: '#sichuan', n: 2, preset: true }, { tag: '#italian', n: 1, preset: true }]);
   assert.deepEqual(ov.style.used, [{ tag: '#withRice', n: 2, preset: true }, { tag: '空气炸锅', n: 1, preset: false }, { tag: '#quick', n: 1, preset: true }],
     '一样多的按显示出来的字排（空气炸锅 kōng 在快手 kuài 前面）');
-  assert.equal(ov.cuisine.unused.length, RECIPE_TAG_PRESETS.cuisine.length - 2);
-  assert.deepEqual(ov.cuisine.unused.filter(x => x.hidden), [{ tag: '#mexican', hidden: true }]);
+  assert.deepEqual(ov.cuisine.deleted, [{ tag: '#mexican' }], '用着的不算在「已删除的」里');
+  assert.equal(ov.cuisine.unused.length, RECIPE_TAG_PRESETS.cuisine.length - 3);
+  assert.deepEqual(ov.cuisine.unused.map(x => x.tag), RECIPE_TAG_PRESETS.cuisine.map(k => '#' + k).filter(k => !['#sichuan', '#italian', '#mexican'].includes(k)), '按预设的顺序');
   assert.ok(!ov.cuisine.unused.some(x => x.tag === '#sichuan'), '用着的不在「没用到的预设」里');
+  assert.deepEqual(ov.style.deleted, []);
 });
 
 test('改名：所有没删除的食谱一起改（在原来的位置）；改成已有的就合并（不重复）；预设改成自己写的字变成自己写的、改成别的预设的字是那个键；旧的预设藏起来；空的、一样的不改', () => {
@@ -235,17 +238,62 @@ test('改名：所有没删除的食谱一起改（在原来的位置）；改�
   assert.equal(s.data.recipes.r_b.updatedAt, before);
 });
 
-test('删除标签：所有没删除的食谱上去掉，食谱本身不动；预设的选项照样在；返回几道', () => {
+test('删除标签：所有没删除的食谱上去掉，食谱本身不动；预设一起从选项里拿掉（藏起来、列在「已删除的」）；返回几道', () => {
   const s = tagged();
   assert.equal(deleteTag(s, 'cuisine', '川菜', now()), 2);
-  assert.deepEqual([tagsOf(s, 'r_a'), tagsOf(s, 'r_b').cuisine, tagsOf(s, 'r_d').cuisine], [{ cuisine: [], style: ['#withRice', '空气炸锅'] }, [], ['#sichuan']]);
+  assert.deepEqual([tagsOf(s, 'r_a'), tagsOf(s, 'r_b').cuisine, tagsOf(s, 'r_d').cuisine], [{ cuisine: [], style: ['#withRice', '空气炸锅'] }, [], ['#sichuan']],
+    '删掉的食谱（最近删除里）不改');
   assert.equal(s.data.recipes.r_a.name, '水煮鱼');
-  assert.ok(!isTagHidden(s, 'cuisine', '#sichuan') && tagChoices(s, 'cuisine', []).includes('#sichuan'));
+  assert.ok(isTagHidden(s, 'cuisine', '#sichuan') && !tagChoices(s, 'cuisine', []).includes('#sichuan'), '编辑页的选项里没有了');
+  assert.deepEqual(tagOverview(s).cuisine.deleted, [{ tag: '#sichuan' }]);
+  // 自己写的：食谱上去掉就没有了，设置里不写东西
+  const keys = Object.keys(s.settings).sort();
   assert.equal(deleteTag(s, 'style', '空氣炸鍋', now()), 1, '简繁一样');
+  assert.deepEqual(Object.keys(s.settings).sort(), keys);
+  assert.ok(!tagChoices(s, 'style', []).includes('空气炸锅'));
   assert.equal(deleteTag(s, 'style', '没有的', now()), 0);
+  assert.deepEqual(Object.keys(s.settings).sort(), keys);
 });
 
-test('不在选项里显示：只认预设；意思没变不写；设置里一个预设一个键（hiddenTags.<组>.<键>），恢复写 null；两台设备各藏一个，合并后都藏着（顺序无关、可重复）', () => {
+test('删除没有食谱用的预设：只是藏起来（不改食谱）；再删一次不写；恢复只是又列在选项里，不加回食谱上', () => {
+  const s = tagged();
+  const before = canon(s.data.recipes);
+  assert.equal(deleteTag(s, 'cuisine', '#mexican', now()), 0);
+  assert.equal(canon(s.data.recipes), before, '食谱不动');
+  assert.ok(isTagHidden(s, 'cuisine', '#mexican'));
+  assert.deepEqual(tagOverview(s).cuisine.deleted, [{ tag: '#mexican' }]);
+  assert.ok(!tagOverview(s).cuisine.unused.some(x => x.tag === '#mexican'));
+  const at = s.settingsAt['hiddenTags.cuisine.mexican'];
+  deleteTag(s, 'cuisine', '墨西哥', now());
+  assert.equal(s.settingsAt['hiddenTags.cuisine.mexican'], at, '已经删了：不盖新时间');
+  // 用着的预设删了再恢复：选项回来，食谱上不回来
+  deleteTag(s, 'cuisine', '#sichuan', now());
+  const recipes = canon(s.data.recipes);
+  assert.equal(setTagHidden(s, 'cuisine', '#sichuan', false, now()), true);
+  assert.equal(canon(s.data.recipes), recipes);
+  assert.ok(!isTagHidden(s, 'cuisine', '#sichuan') && tagChoices(s, 'cuisine', []).includes('#sichuan'));
+  assert.deepEqual(tagOverview(s).cuisine.deleted, [{ tag: '#mexican' }]);
+  assert.ok(tagOverview(s).cuisine.unused.some(x => x.tag === '#sichuan'), '回到「没用到的预设」');
+});
+
+test('删掉的预设又加到食谱上（编辑页自己写的、别的设备同步来的）：列在用着的里；再删一次照样去掉，还是删掉的', () => {
+  const s = tagged();
+  deleteTag(s, 'cuisine', '#sichuan', now());
+  const add = addTag(tagsOf(s, 'r_c'), 'cuisine', '川菜');
+  assert.ok(add.ok);
+  saveRecipe(s, 'r_c', { name: '意面', tags: add.ok ? add.tags : null }, now());
+  assert.deepEqual(tagsOf(s, 'r_c').cuisine, ['#italian', '#sichuan'], '写预设的字存的是键');
+  assert.ok(isTagHidden(s, 'cuisine', '#sichuan'), '加回食谱上不等于恢复');
+  const ov = tagOverview(s);
+  assert.deepEqual(ov.cuisine.used.find(u => u.tag === '#sichuan'), { tag: '#sichuan', n: 1, preset: true });
+  assert.ok(!ov.cuisine.deleted.some(x => x.tag === '#sichuan'));
+  assert.ok(tagChoices(s, 'cuisine', []).includes('#sichuan'), '有食谱用着就列（在用过的那里）');
+  assert.equal(deleteTag(s, 'cuisine', '#sichuan', now()), 1);
+  assert.deepEqual(tagsOf(s, 'r_c').cuisine, ['#italian']);
+  assert.deepEqual(tagOverview(s).cuisine.deleted, [{ tag: '#sichuan' }]);
+});
+
+test('删掉的预设（藏起来）：只认预设；意思没变不写；设置里一个预设一个键（hiddenTags.<组>.<键>），恢复写 null；两台设备各删一个，合并后都删着（顺序无关、可重复）', () => {
   const s = tagged();
   assert.equal(setTagHidden(s, 'style', '空气炸锅', true, now()), false, '自己写的没有「选项」可藏');
   assert.equal(setTagHidden(s, 'cuisine', 'Mexican', true, now()), true);
@@ -263,13 +311,26 @@ test('不在选项里显示：只认预设；意思没变不写；设置里一�
   assert.ok(isTagHidden(m, 'cuisine', '#mexican') && isTagHidden(m, 'style', '#bento'));
   assert.equal(canon(mergeStates(b, a)), canon(m));
   assert.equal(canon(mergeStates(m, a)), canon(m));
-  // 一台恢复（晚）、一台还藏着（早）：恢复的为准
+  // 一台恢复（晚）、一台还删着（早）：恢复的为准
   const c = structuredClone(a);
   setTagHidden(c, 'cuisine', '#mexican', false, T0 + 30);
   assert.equal(isTagHidden(mergeStates(m, c), 'cuisine', '#mexican'), false);
 });
 
-test('改名、删除在一次修改里做完，撤销一下全回来（连藏起来的旧预设）', () => {
+test('两台设备各删一个用着的预设：食谱整条取较新的，删掉的设置各自一个键，合并后两个都删着；顺序无关、再合并一样', () => {
+  const base = tagged();
+  const a = structuredClone(base), b = structuredClone(base);
+  deleteTag(a, 'cuisine', '#sichuan', T0 + 10);   // 水煮鱼、回锅肉上去掉川菜
+  deleteTag(b, 'style', '#quick', T0 + 20);       // 意面上去掉快手
+  const m = mergeStates(a, b);
+  assert.ok(isTagHidden(m, 'cuisine', '#sichuan') && isTagHidden(m, 'style', '#quick'));
+  assert.deepEqual([tagsOf(m, 'r_a').cuisine, tagsOf(m, 'r_b').cuisine, tagsOf(m, 'r_c').style], [[], [], []]);
+  assert.equal(canon(mergeStates(b, a)), canon(m));
+  assert.equal(canon(mergeStates(m, a)), canon(m));
+  assert.equal(canon(mergeStates(m, b)), canon(m));
+});
+
+test('改名、删除在一次修改里做完，撤销一下全回来（食谱上的标签和删掉的预设一起）', () => {
   state.load({ storage: null });
   state.mutate(s => {
     saveRecipe(s, null, { name: '水煮鱼', tags: { cuisine: ['川菜'], style: ['下饭'] } }, now());
@@ -283,8 +344,14 @@ test('改名、删除在一次修改里做完，撤销一下全回来（连藏�
   assert.equal(snap(), before);
   state.mutate(s => deleteTag(s, 'cuisine', '#sichuan', now()), { undoLabel: 'delete' });
   assert.ok(Object.values(state.getState().data.recipes).every(r => !r.tags.cuisine.length));
+  assert.ok(isTagHidden(state.getState(), 'cuisine', '#sichuan'), '同一次修改里删掉了预设');
   state.undo();
-  assert.equal(snap(), before);
+  assert.equal(snap(), before, '撤销一次：食谱上的、选项都回来');
+  // 没有食谱用的预设：撤销了又是没删的
+  state.mutate(s => deleteTag(s, 'cuisine', '#mexican', now()), { undoLabel: 'delete' });
+  assert.ok(isTagHidden(state.getState(), 'cuisine', '#mexican'));
+  state.undo();
+  assert.ok(!isTagHidden(state.getState(), 'cuisine', '#mexican'));
 });
 
 // ---------- 食材的默认顺序 ----------

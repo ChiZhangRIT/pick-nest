@@ -7,11 +7,12 @@ import * as recipeView from '../src/views/recipe.js';
 import * as editView from '../src/views/recipeEdit.js';
 import * as listView from '../src/views/list.js';
 import * as state from '../src/core/state.js';
-import { deletedRecord, itemId, normalizeRecord, hash64, normName } from '../src/core/store.js';
+import { deletedRecord, itemId, normalizeRecord, hash64, normName, canon } from '../src/core/store.js';
 import { saveRecipe, addRecipeToList, liveRecipe, tagId, isTagHidden } from '../src/core/recipes.js';
 import { addFromInput, totalLabel } from '../src/core/items.js';
 import { setStaple, isStaple } from '../src/core/memory.js';
 import { itemSheet } from '../src/ui/itemEditor.js';
+import { deletedFid } from '../src/ui/tagSheet.js';
 import { setLang, t } from '../src/i18n.js';
 import { Element, all, find, installDom, fakeStorage } from './helpers/dom.mjs';
 
@@ -850,7 +851,7 @@ function seedManaged(s) {
   return { ...ids, pasta: saveRecipe(s, null, { name: '番茄意面', ings: [{ name: '意面', qty: '200', unit: 'g' }], tags: { cuisine: ['義式'], style: ['空气炸锅'] } }, now()).id };
 }
 const tmRows = (sh, g) => allCls(find(sh.el, el => el.tag === 'section' && el.attrs['aria-label'] === t('rcp.tag.' + g)), 'tm-row')
-  .map(r => [byCls(r, 'tm-name').textContent, (byCls(r, 'tm-n') || byCls(r, 'tm-hidden') || { textContent: '' }).textContent]);
+  .map(r => [byCls(r, 'tm-name').textContent, (byCls(r, 'tm-n') || { textContent: '' }).textContent]);
 const tmBtn = (sh, kind, g, tag) => fid(sh.el, `tm-${kind}-${g}-${hash64(tagId(g, tag))}`);
 
 test('管理标签：筛选下面「管理标签」打开面板，每组列用着的标签和几道、没用到的预设；改名（合并、一样的不改）一次改完能撤销，筛选和面板跟着变', async () => {
@@ -869,7 +870,8 @@ test('管理标签：筛选下面「管理标签」打开面板，每组列用�
     assert.ok(tmRows(sh, 'cuisine').some(([n, x]) => n === '墨西哥' && x === ''), '没用到的预设也列出来');
     assert.equal(tmBtn(sh, 'ren', 'style', '空气炸锅').attrs['aria-label'], '给「空气炸锅」改名');
     assert.equal(tmBtn(sh, 'del', 'style', '空气炸锅').attrs['aria-label'], '删除「空气炸锅」');
-    assert.equal(tmBtn(sh, 'ren', 'cuisine', '墨西哥'), null, '没用到的没有改名、删除');
+    assert.equal(tmBtn(sh, 'ren', 'cuisine', '墨西哥'), null, '没用到的没有改名');
+    assert.equal(tmBtn(sh, 'del', 'cuisine', '墨西哥').attrs['aria-label'], '删除「墨西哥」', '只有删除');
     // 改成和原来一样：不改，说一句
     tmBtn(sh, 'ren', 'style', '下饭').click();
     let ns = env.sheet();
@@ -899,45 +901,186 @@ test('管理标签：筛选下面「管理标签」打开面板，每组列用�
   } finally { env.done(); }
 });
 
-test('管理标签：删除先问（说几道、焦点给取消），确定了所有食谱上去掉、能撤销，删掉的预设挪到「没用到的预设」；预设能「不在选项里显示」/「恢复」，编辑页跟着变', async () => {
+test('管理标签：每一行都有「删除」；有食谱用着的先问（说几道，预设还说不再是选项；焦点给取消），确定了所有食谱上去掉、预设挪进收着的「已删除的」，撤销一次全回来；自己写的删了就没了', async () => {
   const env = setup({ seed: seedManaged });
   try {
-    let main = env.mount(recipesView, { name: 'recipes' });
+    const main = env.mount(recipesView, { name: 'recipes' });
     fid(main, 'rcp-tagmgr').click();
     const sh = env.sheet();
+    // 每一行（用着的、没用到的预设）都有「删除」，名字在 aria-label 里；没有「不在选项里显示」了
+    for (const g of ['cuisine', 'style']) {
+      const sec = find(sh.el, el => el.tag === 'section' && el.attrs['aria-label'] === t('rcp.tag.' + g));
+      for (const row of allCls(sec, 'tm-row')) {
+        const name = byCls(row, 'tm-name').textContent, del = byCls(row, 'tm-del');
+        assert.deepEqual([del && del.textContent, del && del.attrs['aria-label']], ['删除', `删除「${name}」`], `${g} ${name}`);
+      }
+    }
+    assert.ok(!/不在选项/.test(sh.el.textContent));
+    assert.equal(fid(sh.el, deletedFid('style')), null, '还没有删掉的预设：没有「已删除的」');
+    // 用着的预设「下饭」：先问，取消了不改
     env.answer = false;
     tmBtn(sh, 'del', 'style', '下饭').click();
     await settle();
-    assert.deepEqual(env.confirms.at(-1), { title: '删除标签「下饭」？', message: '2 道食谱上的这个标签会去掉，食谱本身不删。', confirmLabel: '删除', danger: true });
+    assert.deepEqual(env.confirms.at(-1), { title: '删除标签「下饭」？', message: '2 道食谱上的这个标签会去掉，食谱本身不删。编辑食谱时也不再列出它，在「已删除的」里能恢复。',
+      confirmLabel: '删除', danger: true });
     assert.deepEqual(liveRecipe(S(), env.ids.fish).tags.style, ['#withRice'], '取消了：不改');
+    assert.ok(!isTagHidden(S(), 'style', '#withRice'));
+    // 确定：两道食谱上去掉、食谱还在，预设删掉了（同一次修改），挪进收着的「已删除的（1）」，焦点给下一行的「改名」
     env.answer = true;
     tmBtn(sh, 'del', 'style', '下饭').click();
     await settle();
     assert.deepEqual([liveRecipe(S(), env.ids.fish).tags.style, liveRecipe(S(), env.ids.quick).tags.style], [[], ['#quick']]);
     assert.equal(liveRecipe(S(), env.ids.fish).name, '水煮鱼', '食谱本身还在');
+    assert.ok(isTagHidden(S(), 'style', '#withRice'));
     assert.equal(state.peekUndo(), '已删除标签「下饭」');
-    assert.ok(!tmRows(sh, 'style').some(([n, x]) => n === '下饭' && x), '用着的里没有了');
-    assert.equal(document.activeElement, tmBtn(sh, 'hide', 'style', '下饭'), '焦点给它的「不在选项里显示」');
+    assert.ok(!tmRows(sh, 'style').some(([n]) => n === '下饭'), '用着的、没用到的里都没有（「已删除的」收着）');
+    const toggle = () => fid(sh.el, deletedFid('style'));
+    assert.deepEqual([toggle().textContent, toggle().attrs['aria-expanded']], ['已删除的（1）', 'false']);
+    assert.equal(document.activeElement, tmBtn(sh, 'ren', 'style', '空气炸锅'), '焦点给旁边那一行');
+    // 撤销一次：食谱上的、选项都回来
     state.undo();
     await settle();
     assert.deepEqual(tmRows(sh, 'style')[0], ['下饭', '2 道食谱']);
-    // 藏起「墨西哥」：设置里记下，按钮变成「恢复」，焦点不丢；编辑页的选项里没有它
-    const hideBtn = () => tmBtn(sh, 'hide', 'cuisine', '#mexican');
-    assert.deepEqual([hideBtn().textContent, hideBtn().attrs['aria-label']], ['不在选项里显示', '「墨西哥」不在选项里显示']);
-    hideBtn().focus();
-    hideBtn().click();
+    assert.deepEqual(liveRecipe(S(), env.ids.fish).tags.style, ['#withRice']);
+    assert.ok(!isTagHidden(S(), 'style', '#withRice'));
+    assert.equal(toggle(), null);
+    // 自己写的「空气炸锅」：问的话里不说选项；删了就没了（不进「已删除的」，设置里不写）
+    const settings = canon(S().settings);
+    tmBtn(sh, 'del', 'style', '空气炸锅').click();
+    await settle();
+    assert.equal(env.confirms.at(-1).message, '1 道食谱上的这个标签会去掉，食谱本身不删。');
+    assert.deepEqual(liveRecipe(S(), env.ids.pasta).tags.style, []);
+    assert.equal(canon(S().settings), settings);
+    assert.ok(!tmRows(sh, 'style').some(([n]) => n === '空气炸锅'));
+    assert.equal(toggle(), null);
+    assert.equal(document.activeElement, tmBtn(sh, 'ren', 'style', '快手'));
+    // 一组里用着的都删掉：最后一个旁边没有了，焦点给它去的「已删除的」，不掉到面板外面
+    for (const name of ['川菜', '湘菜', '意式']) { tmBtn(sh, 'del', 'cuisine', name).click(); await settle(); }
+    assert.equal(tmRows(sh, 'cuisine').filter(([, x]) => x).length, 0, '菜系没有用着的了');
+    assert.equal(byCls(find(sh.el, el => el.tag === 'section' && el.attrs['aria-label'] === '菜系'), 'tm-none').textContent, '还没有食谱用这一组的标签。');
+    assert.deepEqual([document.activeElement, fid(sh.el, deletedFid('cuisine')).textContent], [fid(sh.el, deletedFid('cuisine')), '已删除的（3）']);
+  } finally { env.done(); }
+  // 只有一个自己写的标签、没有删掉的预设：删了以后没有旁边的、也没有「已删除的」，焦点给这一组的第一个按钮
+  const env2 = setup({ seed: s => ({ yn: saveRecipe(s, null, { name: '汽锅鸡', ings: [], tags: { cuisine: ['云南菜'], style: [] } }, now()).id }) });
+  try {
+    const main = env2.mount(recipesView, { name: 'recipes' });
+    fid(main, 'rcp-tagmgr').click();
+    const sh = env2.sheet();
+    tmBtn(sh, 'del', 'cuisine', '云南菜').click();
+    await settle();
+    assert.deepEqual(liveRecipe(S(), env2.ids.yn).tags.cuisine, []);
+    assert.equal(fid(sh.el, deletedFid('cuisine')), null);
+    assert.equal(document.activeElement, tmBtn(sh, 'del', 'cuisine', '#sichuan'), '没用到的预设的第一个');
+  } finally { env2.done(); }
+});
+
+test('管理标签：没用到的预设一下就删（不问、提示条能撤销，焦点给旁边那一行）；「已删除的」点开有「恢复」（只是又列在选项里，不加回食谱上）；删掉的预设又被用上了列在用着的里、能再删；编辑页跟着变', async () => {
+  const env = setup({ seed: seedManaged });
+  try {
+    let main = env.mount(recipesView, { name: 'recipes' });
+    fid(main, 'rcp-tagmgr').click();
+    let sh = env.sheet();
+    const confirms = env.confirms.length;
+    const idle = () => allCls(byCls(find(sh.el, el => el.tag === 'section' && el.attrs['aria-label'] === '菜系'), 'tm-unused'), 'tm-row').map(r => byCls(r, 'tm-name').textContent);
+    assert.equal(idle().at(-1), '墨西哥');
+    assert.equal(tmBtn(sh, 'ren', 'cuisine', '墨西哥'), null, '没用到的预设没有改名（键改不了）');
+    tmBtn(sh, 'del', 'cuisine', '#mexican').focus();
+    tmBtn(sh, 'del', 'cuisine', '#mexican').click();
+    assert.equal(env.confirms.length, confirms, '没有食谱用：不问');
     assert.ok(isTagHidden(S(), 'cuisine', '#mexican'));
-    assert.deepEqual([hideBtn().textContent, document.activeElement === hideBtn()], ['恢复', true]);
-    assert.ok(tmRows(sh, 'cuisine').some(([n, x]) => n === '墨西哥' && x === '不在选项里'));
+    assert.equal(state.peekUndo(), '已删除标签「墨西哥」');
+    assert.ok(!idle().includes('墨西哥'));
+    assert.equal(document.activeElement, tmBtn(sh, 'del', 'cuisine', '西式'), '最后一行：焦点给上一行');
+    const toggle = () => fid(sh.el, deletedFid('cuisine'));
+    assert.deepEqual([toggle().textContent, toggle().attrs['aria-expanded']], ['已删除的（1）', 'false']);
+    assert.equal(tmBtn(sh, 'res', 'cuisine', '#mexican'), null, '收着的时候不画里面的行');
+    // 撤销：回到「没用到的预设」
+    state.undo();
+    await settle();
+    assert.ok(!isTagHidden(S(), 'cuisine', '#mexican') && idle().includes('墨西哥') && !toggle());
+    // 再删两个，点开「已删除的」：按预设的顺序，每个一个「恢复」
+    tmBtn(sh, 'del', 'cuisine', '#mexican').click();
+    tmBtn(sh, 'del', 'cuisine', '#cantonese').click();
+    assert.equal(document.activeElement, tmBtn(sh, 'del', 'cuisine', '鲁菜'), '焦点给下一行');
+    toggle().click();
+    assert.deepEqual([toggle().textContent, toggle().attrs['aria-expanded'], document.activeElement === toggle()], ['已删除的（2）', 'true', true]);
+    const gone = allCls(byCls(sh.el, 'tm-deleted'), 'tm-row');
+    assert.deepEqual(gone.map(r => [byCls(r, 'tm-name').textContent, cls(r, 'off')]), [['粤菜', true], ['墨西哥', true]]);
+    assert.deepEqual([tmBtn(sh, 'res', 'cuisine', '#mexican').textContent, tmBtn(sh, 'res', 'cuisine', '#mexican').attrs['aria-label']], ['恢复', '恢复「墨西哥」']);
+    assert.ok(!byCls(byCls(sh.el, 'tm-deleted'), 'tm-del'), '删掉的只有「恢复」');
+    // 编辑页的选项里没有删掉的
     sh.close();
     main = env.mount(editView, { name: 'recipeEdit', id: env.ids.hsr }, { storage: env.storage });
     const chips = () => allCls(find(main, el => el.dataset && el.dataset.group === 'cuisine'), 're-tag').map(c => c.textContent);
-    assert.ok(!chips().includes('墨西哥') && chips().includes('意式'), '藏起来的预设不在编辑页的选项里');
-    state.mutate(s => { s.settings['hiddenTags.cuisine.mexican'] = null; s.settingsAt['hiddenTags.cuisine.mexican'] = now(); });
+    assert.ok(!chips().includes('墨西哥') && !chips().includes('粤菜') && chips().includes('意式'), '删掉的预设不在编辑页的选项里');
+    // 再打开面板：「已删除的」又是收着的；恢复「粤菜」：食谱上不加，焦点给旁边那一行的「恢复」
+    main = env.mount(recipesView, { name: 'recipes' });
+    fid(main, 'rcp-tagmgr').click();
+    sh = env.sheet();
+    assert.equal(toggle().attrs['aria-expanded'], 'false');
+    toggle().click();
+    const recipes = canon(S().data.recipes);
+    tmBtn(sh, 'res', 'cuisine', '#cantonese').click();
+    assert.ok(!isTagHidden(S(), 'cuisine', '#cantonese'));
+    assert.equal(canon(S().data.recipes), recipes, '恢复不改食谱');
+    assert.equal(state.peekUndo(), '已恢复「粤菜」');
+    assert.ok(idle().includes('粤菜'));
+    assert.equal(document.activeElement, tmBtn(sh, 'res', 'cuisine', '#mexican'));
+    // 恢复最后一个：「已删除的」没了，焦点给它回到的那一行的「删除」
+    tmBtn(sh, 'res', 'cuisine', '#mexican').click();
+    assert.equal(toggle(), null);
+    assert.equal(document.activeElement, tmBtn(sh, 'del', 'cuisine', '#mexican'));
+    // 删掉的预设被别的设备用上了（同步来的）：列在用着的里，能改名、删除；再删照样问、回到「已删除的」
+    tmBtn(sh, 'del', 'cuisine', '#mexican').click();
+    state.mutate(s => saveRecipe(s, env.ids.hsr, { name: '红烧肉', tags: { cuisine: ['#mexican'], style: [] } }, now()));
     await settle();
+    assert.ok(tmRows(sh, 'cuisine').some(([n, x]) => n === '墨西哥' && x === '1 道食谱'));
+    assert.ok(tmBtn(sh, 'ren', 'cuisine', '#mexican') && !toggle(), '用着的不在「已删除的」里');
+    tmBtn(sh, 'del', 'cuisine', '#mexican').click();
+    await settle();
+    assert.equal(env.confirms.at(-1).title, '删除标签「墨西哥」？');
+    assert.deepEqual(liveRecipe(S(), env.ids.hsr).tags.cuisine, []);
+    assert.equal(toggle().textContent, '已删除的（1）');
+    sh.close();
     main = env.mount(editView, { name: 'recipeEdit', id: env.ids.hsr }, { storage: env.storage });
-    assert.ok(chips().includes('墨西哥'), '恢复了又列出来');
+    assert.ok(chips().includes('粤菜') && !chips().includes('墨西哥'), '恢复了的又列出来');
   } finally { env.done(); }
+});
+
+test('管理标签三种语言：删除、已删除的、恢复，问的话；繁体用台湾用词', async () => {
+  const want = {
+    'zh-Hant-TW': { del: '刪除', delFor: '刪除「墨西哥」', toggle: '已刪除的（1）', res: '還原', resFor: '還原「墨西哥」', undo: '已刪除標籤「墨西哥」', resUndo: '已還原「墨西哥」',
+      msg: '2 道食譜上的這個標籤會拿掉，食譜本身不刪除。編輯食譜時也不會再列出它，可以在「已刪除的」裡還原。', name: '墨西哥' },
+    en: { del: 'Delete', delFor: 'Delete “Mexican”', toggle: 'Deleted (1)', res: 'Restore', resFor: 'Restore “Mexican”', undo: 'Deleted the tag “Mexican”', resUndo: 'Restored “Mexican”',
+      msg: 'It will be removed from 2 recipes and no longer offered when you edit recipes; you can restore it under “Deleted”. The recipes themselves stay.', name: 'Mexican' },
+    'zh-Hans': { del: '删除', delFor: '删除「墨西哥」', toggle: '已删除的（1）', res: '恢复', resFor: '恢复「墨西哥」', undo: '已删除标签「墨西哥」', resUndo: '已恢复「墨西哥」',
+      msg: '2 道食谱上的这个标签会去掉，食谱本身不删。编辑食谱时也不再列出它，在「已删除的」里能恢复。', name: '墨西哥' },
+  };
+  for (const [lang, w] of Object.entries(want)) {
+    const env = setup({ seed: seedManaged, lang });
+    try {
+      const main = env.mount(recipesView, { name: 'recipes' });
+      fid(main, 'rcp-tagmgr').click();
+      const sh = env.sheet();
+      const del = tmBtn(sh, 'del', 'cuisine', '#mexican');
+      assert.deepEqual([del.textContent, del.attrs['aria-label']], [w.del, w.delFor], lang);
+      del.click();
+      assert.equal(state.peekUndo(), w.undo, lang);
+      fid(sh.el, deletedFid('cuisine')).click();
+      assert.ok(cls(fid(sh.el, deletedFid('cuisine')), 'sec-toggle'), '和别处折叠的一组一样');
+      assert.equal(fid(sh.el, deletedFid('cuisine')).textContent, w.toggle, lang);
+      const res = tmBtn(sh, 'res', 'cuisine', '#mexican');
+      assert.deepEqual([res.textContent, res.attrs['aria-label'], byCls(res.parent, 'tm-name').textContent], [w.res, w.resFor, w.name], lang);
+      // 繁体和「最近刪除」一样用「還原」，不是「恢復」
+      if (lang === 'zh-Hant-TW') assert.ok(!/恢復/.test(sh.el.textContent), lang);
+      res.click();
+      assert.equal(state.peekUndo(), w.resUndo, lang);
+      tmBtn(sh, 'del', 'style', '#withRice').click();
+      await settle();
+      assert.equal(env.confirms.at(-1).message, w.msg, lang);
+      assert.ok(!/不在选项|不在選項|Hide/.test(sh.el.textContent), lang);
+    } finally { env.done(); }
+  }
 });
 
 test('预设标签按界面语言显示：存着的繁体「義式」在繁体是「義式」、简体是「意式」、英文是 Italian；编辑页上是同一个开关（按下了）', async () => {
