@@ -29,9 +29,11 @@ import { STRINGS as RECIPE_STRINGS } from '../strings/recipes.js';
  *   noKey 没填 key、offline 离线、network 连不上、cancelled 用户取消、timeout 超时（AI_TIMEOUT_MS）、
  *   auth 401 key 不对、scope 401 key 没有这项权限（受限的 key 少开了一项）、forbidden 403、quota 429 额度用完、rate 429 太频繁、model 404 / 400 型号不对或不支持、tooBig 413 内容太多、image 截图打不开、
  *   server 5xx、http 别的状态码、refusal 拒绝、incomplete 没写完、badOutput 返回的格式不对、notRecipe 不是食谱、urlUnread 只给了链接又读不到、
- *   empty / tooLong / tooMany / badUrl 输入不对（checkInput）、keyFormat / modelFormat 设置里填的不对、unknown 别的
+ *   empty / tooLong / tooMany / badUrl 输入不对（checkInput）、keyFormat / modelFormat 设置里填的不对、unknown 别的；
+ *   第 19 步估算营养（core/aiNutrition.js）多的：notFood 不是吃的、notLabel 照片里没有营养标签、noNumbers 一个数也没有、range 数超过上限
  * @typedef {'noKey' | 'offline' | 'network' | 'cancelled' | 'timeout' | 'auth' | 'scope' | 'forbidden' | 'quota' | 'rate' | 'model' | 'tooBig' | 'image' | 'server' | 'http'
- *   | 'refusal' | 'incomplete' | 'badOutput' | 'notRecipe' | 'urlUnread' | 'empty' | 'tooLong' | 'tooMany' | 'badUrl' | 'keyFormat' | 'modelFormat' | 'unknown'} AiCode
+ *   | 'refusal' | 'incomplete' | 'badOutput' | 'notRecipe' | 'urlUnread' | 'empty' | 'tooLong' | 'tooMany' | 'badUrl' | 'keyFormat' | 'modelFormat' | 'unknown'
+ *   | 'notFood' | 'notLabel' | 'noNumbers' | 'range'} AiCode
  */
 
 export const OPENAI_BASE = 'https://api.openai.com/v1';
@@ -107,7 +109,7 @@ export function isChatModel(id) {
  * 自己写了 -pro 的不带（gpt-5-pro 只收 high，给 low 会 400）：用它自己的默认
  * @param {string} model
  */
-const reasoningOf = (model) => (/^(gpt-[5-9]|gpt-\d{2,}|o[1-9])/.test(model) && !/-chat/.test(model) && !/-pro(?![a-z])/.test(model) ? 'low' : null);
+export const reasoningOf = (model) => (/^(gpt-[5-9]|gpt-\d{2,}|o[1-9])/.test(model) && !/-chat/.test(model) && !/-pro(?![a-z])/.test(model) ? 'low' : null);
 
 // ---------- 输入 ----------
 // 一段字里的链接：到空白、中文标点为止（「…http://xhslink.com/a/x，复制本条信息…」逗号后面不是链接）
@@ -197,7 +199,7 @@ export const RECIPE_SCHEMA = Object.freeze({
   },
 });
 
-const LANG_NAME = { 'zh-Hans': '简体中文', 'zh-Hant-TW': '繁體中文（台灣用語）', en: 'English' };
+export const LANG_NAME = Object.freeze({ 'zh-Hans': '简体中文', 'zh-Hant-TW': '繁體中文（台灣用語）', en: 'English' });
 /** 预设标签在这种语言里怎么写（让 AI 对得上的就照写：store.js 的 normalizeTags 任何一种语言的写法都认成键） @param {string} lang */
 function presetNames(lang) {
   const tb = /** @type {Record<string, any>} */ (RECIPE_STRINGS)[lang] || RECIPE_STRINGS['zh-Hans'];
@@ -304,11 +306,11 @@ export function errorMessage(err, t, model = '', { onSettings = false } = {}) {
 
 /**
  * 发一个请求、等它读完：超时（timeoutMs）、用户取消（signal）都停下；fetch 抛错（断网、被拦）是 offline / network；
- * 不是 2xx 的 → errorFor。返回读出来的 JSON
+ * 不是 2xx 的 → errorFor。返回读出来的 JSON。第 19 步的估算营养（core/aiNutrition.js）也用它：超时、取消、离线不发只写一份
  * @param {FetchLike | undefined} f @param {string} url @param {Record<string, any>} init
  * @param {{ signal?: AbortSignal | null, timeoutMs?: number, online?: boolean | (() => boolean) }} o
  */
-async function call(f, url, init, { signal = null, timeoutMs = AI_TIMEOUT_MS, online = true }) {
+export async function call(f, url, init, { signal = null, timeoutMs = AI_TIMEOUT_MS, online = true }) {
   const isOnline = () => (typeof online === 'function' ? online() : online) !== false;
   if (typeof f !== 'function') throw new AiError('network');
   if (!isOnline()) throw new AiError('offline');
@@ -357,7 +359,7 @@ export function outputTextFrom(payload) {
 
 const KEYS = RECIPE_SCHEMA.required, ING_KEYS = ['name', 'qty', 'unit', 'note', 'optional'];
 /** @param {any} o @param {readonly string[]} keys 正好是这几个键（多的、少的都不收） */
-const exact = (o, keys) => isObj(o) && Object.keys(o).length === keys.length && keys.every(k => Object.prototype.hasOwnProperty.call(o, k));
+export const exact = (o, keys) => isObj(o) && Object.keys(o).length === keys.length && keys.every(k => Object.prototype.hasOwnProperty.call(o, k));
 const isStr = (/** @type {unknown} */ v) => typeof v === 'string';
 const isNum = (/** @type {unknown} */ v) => typeof v === 'number' && Number.isFinite(v);
 const strs = (/** @type {unknown} */ v) => Array.isArray(v) && v.every(isStr);
@@ -370,7 +372,7 @@ function shapeOk(d) {
     && (d.source === null || isStr(d.source)) && strs(d.warnings);
 }
 /** 一行字：控制字符、换行、连着的空白都变成一个空格，去掉前后的空白，最多 max 个字（按字符，不切开 emoji） @param {string} s @param {number} max */
-function clip(s, max) {
+export function clip(s, max) {
   const one = s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   const cps = Array.from(one);
   return cps.length > max ? cps.slice(0, max).join('').trim() : one;

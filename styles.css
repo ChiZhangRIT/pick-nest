@@ -1024,10 +1024,41 @@ dialog.ql-sheet .sheet-body { flex: 1; padding-top: 0; }
 .ql-own .ic { width: 20px; height: 20px; }
 .ql-own-list { margin-top: 18px; }
 .ql-empty { margin: 14px 4px 4px; line-height: 1.6; }
+/* AI 估算（第 19 步）：搜索框下面一排（框空着「拍营养标签」「拍一盘菜」，打了字「AI 估算「…」」：键盘弹起来也在键盘上面），
+   再下面是正在估算 / 出错 / 没填 key 的那一块（都跟着吸在顶上：往下翻也看得到「停下」）。那一句是一直在的 role=status：空着也不能 display: none
+   （不在读屏的树里，换了字也不念），空的段落本来就没有高度 */
+.ql-ai-btns { display: flex; gap: 8px; margin: 8px 0 4px; }
+.ql-ai-btn { flex: 1; min-width: 0; color: var(--ink-2); }
+.ql-ai-btn .ic { flex: none; width: 18px; height: 18px; color: var(--accent-text); }
+.ql-ai-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ql-ai { margin: 0 2px; }
+.ql-ai.on { margin: 6px 2px 4px; }
+.ql-ai-run { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ql-ai-run .ai-status { flex: 1; min-width: 0; margin: 0; }
+.ql-ai .ql-ai-live:empty { display: block; }
+.ql-ai-act:empty, .ql-ai-tail:empty { display: none; }
+.ql-ai-stop { flex: none; font-size: 14px; }
+.ql-ai .f-err { margin: 0; font-size: 14px; line-height: 1.5; }
+.ql-ai-tail { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: -4px; }
+.ql-ai-tail .link-btn { padding: 4px 0; font-size: 14px; }
+/* AI 说的为什么（可能好几句）：在结果最上面，跟着滚走，不钉在顶上占地方 */
+.ql-ai-why { margin: 10px 4px 0; color: var(--muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 /* 详细面板从快速记打开：日子和这一顿并成的一行（点了展开） */
 .lg-when { display: inline-flex; align-items: center; gap: 6px; margin: -6px 0 2px; padding: 6px 2px; font-size: 15px; }
 .lg-when .ic { width: 18px; height: 18px; }
 .lg-when .ic-chevDown { width: 16px; height: 16px; color: var(--muted); }
+/* AI 估算的结果（第 19 步）：上面那一条照编辑页「AI 导入的，请核对」的样子，紧跟着这一份的数（要核对的，第一屏一定看得到）；
+   AI 的说明、认出的几样是它写的字（能折行），认出的几样收起来（点了展开，和设置里「怎么建令牌」一样的箭头） */
+.lg-ai { margin: 0 0 4px; }
+.lg-ai .lg-ai-sum { margin-top: 2px; color: var(--ink); font-size: 17px; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.lg-ai-note, .lg-ai-items { overflow-wrap: anywhere; }
+.lg-ai-items { margin-bottom: 2px; font-size: 14px; }
+.lg-ai-more summary { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: -4px 0 -8px; color: var(--accent-text); font-size: 14px; font-weight: 600; cursor: pointer; list-style: none; }
+.lg-ai-more summary::-webkit-details-marker { display: none; }
+.lg-ai-more summary::before { content: ""; flex: none; width: 6px; height: 6px; margin: 0 2px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); transition: transform .18s; }
+.lg-ai-more[open] summary { margin-bottom: 0; }
+.lg-ai-more[open] summary::before { transform: rotate(135deg); }
+@media (prefers-reduced-motion: reduce) { .lg-ai-more summary::before { transition: none; } }
 /* 加一道菜：选好的那道（「换一道」），或者搜索框 + 搜到的食谱（框里能滚，日子、哪一顿不会被挤到很下面） */
 /* 几人份那一项和「没写几人份」的那句只出现一个（另一个 hidden 也还在中间）：.f-row + .f-row 接不上，按「前面有东西」留空 */
 .dish-form > * + .f-row, .dish-form > * + .f-help { margin-top: 16px; }

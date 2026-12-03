@@ -63,7 +63,8 @@ const DOTS_MAX = 3;
 const VIEWS = /** @type {PlanLook[]} */ (['day', 'week', 'month']);
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function render(main, params, ctx) {
+/** @param {any} main @param {any} params @param {any} ctx @param {{ ai?: any }} [deps]  测试用：快速记里 AI 估算的假 OpenAI（ui/quickLog.js 的 deps） */
+export function render(main, params, ctx, deps = {}) {
   const lang = ctx.lang();
   const today = () => todayDay();
   catchUp();
@@ -152,7 +153,7 @@ export function render(main, params, ctx) {
    * 这一顿的「记」：快速记（日子和这一顿定好）。先对一下过没过半夜（切回来没赶上重画也不会记到昨天）
    * @param {string} meal
    */
-  const openQuick = (meal) => { if (catchUp()) draw(); return quickLog(ctx, { date: ui.day, meal, onSaved: follow }); };
+  const openQuick = (meal) => { if (catchUp()) draw(); return quickLog(ctx, { date: ui.day, meal, onSaved: follow, deps: deps.ai || {} }); };
   /**
    * 计划里这道菜「吃了」（日视图、一周、一个月的卡片一样）：照 logFromPlan 马上记 1 份（不开面板），提示条能撤销；
    * 一个数也没有的（食谱没填、估算不出来、只写一句又没记过）、要先看一眼的估算（一整道、有没算进去的食材）打开面板（core/log.js 的 quickReady）——

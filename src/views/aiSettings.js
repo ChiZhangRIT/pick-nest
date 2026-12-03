@@ -1,7 +1,8 @@
 // 设置 → AI 导入（#/settings/ai，第 17 步）。推入的页面（ui/dom.js 的 pushFrame）。从上到下：
 //   一句说明；OpenAI API key（密码框，「显示」/「隐藏」，写完（离开输入框、回车）就存，存上了说「已保存在这台设备上」；「删除 key」先问）；
 //   型号（「准」「便宜」「自己写」分段；下面一句说用的是哪个 id；「自己写」时一个输入框，写完就存；「从账户里挑」列出这个 key 能用的型号（GET /v1/models），
-//   点一个就是「自己写」的那个；「试一下」问一下 key 和型号能不能用（GET /v1/models/<id>，不花钱），结果写在下面）；会发什么（发给谁、花谁的钱、设花费上限、要核对）。
+//   点一个就是「自己写」的那个；「试一下」问一下 key 和型号能不能用（GET /v1/models/<id>，不花钱），结果写在下面）；会发什么（发给谁、花谁的钱、设花费上限、要核对；
+//   第 19 步：记饮食的 AI 估算用的也是这个 key 和型号，什么时候发、发什么、照片不存）。
 // key 只进本机设置 picknest.local.ai（ctx.setLocal(aiPatch(…))）：不进数据、不同步、不进备份、不进同步码；页面上只在密码框里，不在别处写出来（截图里也不会有）。
 // 本机存储是这个网址（chizhangrit.github.io，下面还有别的网页 App）共用的：别的网页读得到 key，所以 key 下面建议受限的 key、设花费上限（ai.keySafe），
 // 不说「别人拿不到」。这一页上的出错（「试一下」「从账户里挑」）用 errorMessage 的 onSettings：说「在上面改」，不叫人「去设置」。
@@ -147,7 +148,7 @@ export function aiPage(main, params, ctx, deps = {}) {
       h('div.form.ai-model-form', null, seg, about, modelRow, pickBtn,
         h('div.ai-test-row', null, testBtn, h('p.f-help', null, t('ai.testHelp'))), testOut)),
     h('section.set-sec.ai-sec', null, h('h2.group-h', null, t('ai.privacyH')),
-      h('div.card.ai-privacy', null, ['ai.privacy1', 'ai.privacy2', 'ai.privacy3', 'ai.privacy4'].map(k => h('p.small', null, t(k))))));
+      h('div.card.ai-privacy', null, ['ai.privacy1', 'ai.privacy2', 'ai.privacy3', 'ai.privacy4', 'ai.privacyFood'].map(k => h('p.small', null, t(k))))));
   paintKey();
   paintModel();
   return {

@@ -14,6 +14,9 @@
 // 第 18 步：快速记（ui/quickLog.js）点一行打开的也是这个面板：prefill 是 core/quickLog.js 的 quickLogInput 给的（名字、每份、一份是多少、估算的都填好，还没记），
 //   日子和这一顿已经定好，两行并成一行「12月3日 · 午饭」（compact，点了再展开改）。多一个可以不填的「一份是」（serving：「1 个（约 182 g）」，
 //   只给人看、不参与计算；连着食谱的没有：食谱的一份就是每人份）。常吃的记住的是估算的（营养表的、AI 的）：框里的数没改过照旧记成估算的（写「约」）。
+// 第 19 步：AI 估算的结果（core/aiNutrition.js 的 foodPrefill）也从快速记打开这个面板（ai：{ mode, note, items }）：上面一条「AI 估算，数字是大概的」
+//   （打字、拍一盘菜：没改过照样记成估算的）/「照营养标签读的，请对一下」（不算估算），紧跟着这一份的数，下面是 AI 的说明、拍一盘菜认出的几样（收起来的）——
+//   只显示（textContent），不存；AI 没认出名字的焦点给名字框。点「添加」才记，记了照常进常吃的（下次不用再问 AI）。
 // 「添加」/「保存」才存；有改动时关面板先问「放弃没保存的修改？」，面板里马上生效的「删除」也先问（closeThen）。面板不在页面里：页面重画不打断输入。
 // 显示营养的几个小函数（kcalText、macroText、nutritionLine，画进页面时套 nowrapParts）也在这里：日历的每一天（ui/dayLog.js）、食谱页、设置共用。
 import { h, icon } from './dom.js';
@@ -83,10 +86,12 @@ const FIELD = { kcal: 'log.kcalField', protein: 'log.proteinField', carbs: 'log.
 
 /**
  * logSheet(ctx, { id })：改这一条；logSheet(ctx, { planId })：计划里这一道菜「吃了」；logSheet(ctx, { date, meal, recipeId })：记一样（recipeId 给了是已经选好的食谱）；
- * logSheet(ctx, { date, meal, prefill, compact: true })：快速记点了一行（prefill 是 quickLogInput 给的，只有名字的是「自己填「…」」）。
- * onSaved(entry)：存好以后（日历用来翻到那一天）。要改的、计划里的那道不在了 → null（说一句）
+ * logSheet(ctx, { date, meal, prefill, compact: true })：快速记点了一行（prefill 是 quickLogInput 给的，只有名字的是「自己填「…」」）；
+ * 再给 ai（{ mode: 'text' | 'label' | 'photo', note, items }）是 AI 估算的结果（第 19 步，prefill 是 foodPrefill 给的）。
+ * onSaved(entry)：存好以后（日历用来翻到那一天）。onClose(saved)：面板关上时（存了是 true；快速记用来知道 AI 的结果是不是「取消」掉的）。
+ * 要改的、计划里的那道不在了 → null（说一句）
  */
-export function logSheet(ctx, { id = null, date = null, meal = null, planId = null, recipeId = null, prefill = null, compact = false, onSaved = null } = {}) {
+export function logSheet(ctx, { id = null, date = null, meal = null, planId = null, recipeId = null, prefill = null, compact = false, ai = null, onSaved = null, onClose = null } = {}) {
   const prev = id ? liveLog(ctx.state, id) : null;
   if (id && !prev) { ctx.toast(t('log.gone')); return null; }
   const lang = ctx.lang();
@@ -114,6 +119,21 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
   let est = !prev && d.estimated ? { vals: '', note: d.estNote || null } : null;
   /** @type {Record<string, any>} */
   const rows = {};
+  // AI 估算的（第 19 步）：上面一条先写这一份的数（「约 820 千卡 · 蛋白质 28 g · …」：面板矮的时候下面的框不在第一屏，要核对的数一眼看到；
+  // 焦点在「添加」上时读屏也念它：aria-describedby），再是 AI 的说明；拍一盘菜认出的几样收在「认出的 4 样」里（点了展开）。
+  // AI 写的名字、多少能折行（英文的长名字），只有热量不折开。都是它写的字，只当文字放、不存
+  const aiItems = ai && Array.isArray(ai.items) ? ai.items : [];
+  const aiSum = !prev && ai && hasNutrition(d.per) ? h('p.lg-ai-sum', { id: 'lg-ai-sum' }, nowrapParts(nutritionLine(d.per, !!d.estimated))) : null;
+  const aiBanner = !prev && ai ? h('div.lp-banner.re-ai.lg-ai', null, h('div.re-ai-text', null, ...[
+    h('b', null, t(ai.mode === 'label' ? 'ai.food.bannerLabel' : 'ai.food.bannerEst')),
+    aiSum,
+    !String(d.title || '').trim() ? h('p.lg-ai-noname', null, t('ai.food.noName')) : null,
+    ai.note ? h('p.lg-ai-note', null, ai.note) : null,
+    aiItems.length ? h('details.lg-ai-more', null, h('summary', { dataset: { fid: 'lg-ai-more' } }, t('ai.food.itemsN', { n: aiItems.length })),
+      h('ul.re-ai-warn.lg-ai-items', null, aiItems.map(x => h('li', null,
+        ...[x.name, x.amount].filter(Boolean).flatMap((part, i) => [...(i ? dot() : []), part]),
+        ...(x.kcal != null ? [...dot(), h('span.lg-nw', null, kcalText(x.kcal, true))] : []))))) : null,
+  ].filter(Boolean))) : null;
 
   // ---------- 吃了什么：选好的食谱（「换一个」），或者输入框 + 联想 ----------
   const q = h('input.f-in.dish-q', { type: 'text', value: chosen ? '' : d.title, maxlength: 200, placeholder: prev ? '' : t('log.namePh'), autocomplete: 'off', autocorrect: 'off',
@@ -291,7 +311,8 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     recipeEmpty.textContent = est ? estHint(est.note) : t('log.perRecipeEmpty');
     recipeEmpty.classList.toggle('est', !!est);
     saveTo.hidden = !show || asEstimated();
-    foodEst.hidden = !!prev || !!chosen || !asEstimated();
+    // AI 估算的上面已经有一条「AI 估算，数字是大概的」：不再说一遍
+    foodEst.hidden = !!prev || !!chosen || !asEstimated() || !!aiBanner;
   }
   const sumLine = h('p.f-help.lg-sum', { 'aria-live': 'polite' });
   /** 不是 1 份：下面写合计（存的就是它：新记的是每份 × 份数；改的时候和 core 一样，没动的框照原来的合计按份数比例变） */
@@ -317,12 +338,15 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
   const changed = () => { const v = vals(); return Object.keys(init).filter(k => /** @type {any} */ (v)[k] !== /** @type {any} */ (init)[k]); };
   const dirty = () => changed().length > 0;
 
-  const saveBtn = h('button.btn.primary', { type: 'button', dataset: { fid: 'lg-save' }, onclick: () => save() }, t(prev ? 'common.save' : 'plan.add'));
-  const body = h('div.form.dish-form.lg-form', null, ...[whenBtn, rows.title, rows.date, rows.meal, rows.servings, rows.serving, perBox, rows.note].filter(Boolean),
+  const saveBtn = h('button.btn.primary', { type: 'button', dataset: { fid: 'lg-save' }, 'aria-describedby': aiSum ? 'lg-ai-sum' : null, onclick: () => save() }, t(prev ? 'common.save' : 'plan.add'));
+  /** 存上了（onClose 告诉打开的地方） */
+  let saved = false;
+  const body = h('div.form.dish-form.lg-form', null, ...[aiBanner, whenBtn, rows.title, rows.date, rows.meal, rows.servings, rows.serving, perBox, rows.note].filter(Boolean),
     prev ? h('div.sheet-actions', null, h('button.btn.block.danger', { type: 'button', dataset: { fid: 'lg-del' }, onclick: closeThen(ctx, dirty, () => s, () => remove()) }, t('log.delete'))) : null);
   const s = ctx.sheet(body, {
     title: prev ? (prev.title.trim() || t('plan.untitled')) : t('log.add'), cls: 'dish-sheet lg-sheet',
     beforeClose: discardGuard(ctx, dirty, () => s),
+    onClose: () => { if (onClose) onClose(saved); },
     foot: [
       h('button.btn', { type: 'button', onclick: () => s.close() }, t('common.cancel')),
       saveBtn,
@@ -330,8 +354,8 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
   });
   drawChosen();
   drawResults();
-  // 快速记点了一行：有数的焦点给「添加」（最常见的下一步），只有名字的（「自己填」）给热量框；别的新记的给名字框
-  if (prefill) (hasNutrition(d.per) || chosen ? saveBtn : nutIns.kcal).focus();
+  // 快速记点了一行：有数的焦点给「添加」（最常见的下一步），只有名字的（「自己填」）给热量框；AI 没认出名字的给名字框；别的新记的给名字框
+  if (prefill) (!chosen && !String(d.title || '').trim() ? q : hasNutrition(d.per) || chosen ? saveBtn : nutIns.kcal).focus();
   else if (!prev && !chosen && !planId) q.focus();
 
   const where = (e) => ({ date: fmtPlanDay(e.date, lang), meal: t('plan.meal.' + e.meal) });
@@ -354,6 +378,7 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     if (bad) { rows[bad].control.focus(); return; }
     if (!prev) {
       const res = ctx.mutate(st => addLogEntry(st, input, Date.now()), { undoLabel: t('log.added', where(check.clean)) });
+      saved = !!(res && res.ok);
       s.close();
       if (res && res.ok && onSaved) onSaved(res.entry);
       return;
@@ -369,6 +394,7 @@ export function logSheet(ctx, { id = null, date = null, meal = null, planId = nu
     const moved = 'date' in patch || 'meal' in patch;
     const res = ctx.mutate(st => editLogEntry(st, prev.id, patch, Date.now()), { undoLabel: moved ? t('log.moved', where(check.clean)) : null });
     if (!res.ok) { if (res.errors.entry) { s.close(); ctx.toast(t('log.gone')); } return; }
+    saved = true;
     s.close();
     if (onSaved) onSaved(res.entry);
   }
