@@ -1,10 +1,11 @@
 // 设置 → 食材（#/settings/ingredients，第 20 步）：收录了的每一样食材（食谱里写的、食材清单上加过的、自己说过营养的；core/ingredients.js 的 ingredientIndex），
 // 按分类分组、未分类在最前（一眼看到要补的），组名后面几样；每一行名字、「74 千卡 / 100 g」或「没有营养资料」、小标签（常备、自己指定的店），
-// 点了打开这一样的面板（ui/ingredientSheet.js：分类、营养、一个多重、常备品、常去的商店、忘掉）。
+// 点了打开这一样的面板（ui/ingredientSheet.js：分类、营养、一个多重、常备品、常去的商店、别名和「合并到…」、忘掉）。
+// 别名（第 21 步）不另成一行：名字下面写「别名：莲藕、藕片」，搜别名也找得到那一样。
 // 推入的页面（ui/dom.js 的 pushFrame，返回「设置」）。上面一个搜索框（名字、写过的写法，简繁互通）：打字只换列表，不重画搜索框。
 // 自己管更新（返回 onChange）：数据变了（面板里改的、撤销、同步）只重画列表，焦点按 data-fid 放回去；开着的面板跟着重画。双栏不重画（一栏的页面）
 import { h, icon, pushFrame } from '../ui/dom.js';
-import { t } from '../i18n.js';
+import { t, listJoin } from '../i18n.js';
 import { onEnter } from '../ui/form.js';
 import { ingredientIndex } from '../core/ingredients.js';
 import { collatorFor } from '../core/group.js';
@@ -40,8 +41,9 @@ export function ingredientsPage(main, params, ctx) {
     const store = r.store.set ? storeName(r.store.id) : '';
     return h('li.group-row.manage-row.ing-row', null,
       h('button.manage-name.ing-open', { type: 'button', 'aria-haspopup': 'dialog', dataset: { fid: rowFid(r.key) },
-        onclick: () => { sheet = ingredientSheet(ctx, r.name, { onClose: () => refocus(r.key) }); } },
+        onclick: () => { sheet = ingredientSheet(ctx, r.name, { onClose: () => refocus(r.key), merge: true }); } },
         h('span.ing-text', null, h('span.ing-name', null, r.name),
+          r.aliases.length ? h('span.ing-aka', null, t('ing.aliasLine', { names: listJoin(r.aliases.map(a => a.name), ctx.lang()) })) : null,
           h('span.ing-sub', null, h('span.ing-meta' + (r.nutrition.kcal == null ? '.ing-nonut' : ''), null, meta),
             // 常备品和食谱页、「加到清单」里的一样（绿的「常备品」），和灰的店名分得开
             r.staple ? h('span.tag.rcp-staple', null, t('rcp.staple')) : null, store ? h('span.store-chip.ing-store-chip', null, store) : null))));

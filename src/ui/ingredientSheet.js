@@ -6,23 +6,28 @@
 //     自己说过的「用回自动认的」（只清营养，自己填的一个多重留着：core/estimate.js 的 clearIngredientNutrition）；
 //   一个多重：自己填的、表里的每个单位一行，「改」开一个面板（weightSheet：每个单位一格，淡淡写着表里的，清空就是用回表里的，「加一个单位」，几个一起存）；
 //   常备品开关；常去的商店（「自动（按买过的：H Mart）」/ 没删除、没归档的店；指定的店后来归档了照样列着、标「已归档」；只管以后加的）；
+//   「别名」（第 21 步）：列出别名、每个「拿掉」；「加别名」（aliasPicker：搜已有的食材或者写一个新名字，有自己设置的先说会并进来）；
+//     从「食材」页打开的还有「合并到…」（选另一样：这一样变成它的别名）；
 //   最下面「删除这一样的设置」（忘掉：先问，说清会清掉什么、还有几道食谱几样东西用着；danger，焦点先给「取消」；什么也没记过的不显示）。
+// 写的名字是别名（「莲藕」是「藕」的别名）：面板只有一句「是「藕」的别名」（下面写着「藕」现在的分类；点了在同一个面板里换成「藕」的）和「不再是别名」。
 // 都是一次 ctx.mutate，提示条能撤销。面板不在页面里：数据变了（撤销、同步）由打开它的页面在 onChange 里调返回的 refresh()；自己改了的马上重画。
 // 名字是用户写的（食谱里、清单上），一律 textContent。
 import { h, icon } from './dom.js';
 import { t, listJoin } from '../i18n.js';
-import { field, showErr, discardGuard, onEnter } from './form.js';
+import { field, showErr, discardGuard, onEnter, composing } from './form.js';
 import { kcalText, nowrapParts } from './logSheet.js';
 import { pickSheet, ownSheet, tableName } from './estimateSheet.js';
-import { ingredientRow, previewIngredientCategory, setIngredientCategory, setIngredientStore, forgetPreview, forgetIngredient } from '../core/ingredients.js';
-import { canonicalName, ingredientMemory, ingredientMems, countedFrom, setStaple } from '../core/memory.js';
+import { ingredientRow, ingredientIndex, previewIngredientCategory, setIngredientCategory, setIngredientStore, forgetPreview, forgetIngredient,
+  aliasInfo, aliasInto, aliasPreview, unalias } from '../core/ingredients.js';
+import { canonicalName, canonicalKey, ingredientKey, ingredientMemory, ingredientMems, countedFrom, setStaple } from '../core/memory.js';
 import { resolveIngredient, ingredientRecord, saveIngredientFood, clearIngredientNutrition } from '../core/estimate.js';
 import { categoriesFor } from '../core/categories.js';
 import { categoryGroup } from '../core/recipes.js';
 import { catalogCategory } from '../core/catalog.js';
-import { unitKey } from '../core/nutrition.js';
+import { unitKey, nameHead } from '../core/nutrition.js';
 import { formatQty } from '../core/parse.js';
-import { categoryName, normName, live, byOrder, GROCERY_CATEGORIES } from '../core/store.js';
+import { categoryName, normName, live, byOrder, hash64, GROCERY_CATEGORIES } from '../core/store.js';
+import { collatorFor } from '../core/group.js';
 import { own, isObj } from '../core/util.js';
 
 /** 分类显示成什么：没有、删掉了 → 「未分类」 @param {any} state @param {string | null} id */
@@ -37,12 +42,13 @@ function storeName(state, id) {
 }
 
 /**
- * ingredientSheet(ctx, 写的名字, { onChange, onClose })：打开面板。onChange：自己改了数据以后（打开它的面板要跟着重画时给，比如估算的明细）。
+ * ingredientSheet(ctx, 写的名字, { onChange, onClose, merge })：打开面板。onChange：自己改了数据以后（打开它的面板要跟着重画时给，比如估算的明细）。
  * onClose：关上以后——打开它的那个按钮多半在改的时候跟着重画、换掉了（「食材」页那一行挪到了别的组），浏览器把焦点还给不在了的按钮
  * 就落到 <body> 上，键盘、读屏的人回到页面最上面；打开的地方在这里把焦点放回同一个 data-fid 的新按钮。
+ * merge：有「合并到…」（「食材」页打开的；食谱页、估算明细里打开的是看那一样食材，不在那里把它并掉）。
  * 返回 { refresh, isOpen }；名字是空的 → null
  */
-export function ingredientSheet(ctx, written, { onChange = null, onClose = null } = {}) {
+export function ingredientSheet(ctx, written, { onChange = null, onClose = null, merge = false } = {}) {
   const lang = ctx.lang();
   if (!ingredientRow(ctx.state, written)) return null;
   const box = h('div.form.ing-sheet');
@@ -52,6 +58,9 @@ export function ingredientSheet(ctx, written, { onChange = null, onClose = null 
   const changed = () => { refresh(); if (onChange) onChange(); };
 
   function draw() {
+    // 写的名字是别名：只说是哪一样的别名（点了换成那一样的面板）、「不再是别名」
+    const ali = aliasInfo(ctx.state, written);
+    if (ali) { drawAlias(ali); return; }
     const row = ingredientRow(ctx.state, written);
     if (!row) { s.close(); return; }
     s.setTitle(row.name);
@@ -128,10 +137,47 @@ export function ingredientSheet(ctx, written, { onChange = null, onClose = null 
     storeSel.value = pickedId && stores.some(x => x.id === pickedId) ? pickedId : 'auto';
     const storeRow = field(t('ing.store'), storeSel, { help: t('ing.storeHelp') });
 
+    // ---------- 别名（第 21 步） ----------
+    const aliases = h('section.ing-sec.ing-aliases', null,
+      h('div.ing-sec-head', null, h('h3.group-h', null, t('ing.aliases')),
+        h('button.link-btn', { type: 'button', 'aria-label': t('ing.aliasAddLabel', { name }), 'aria-haspopup': 'dialog', dataset: { fid: 'ing-alias-add' },
+          onclick: () => aliasPicker(ctx, { mode: 'add', name, key: row.key, done: changed }) }, t('ing.aliasAdd'))),
+      row.aliases.length ? h('ul.group.ing-alias-list', null, row.aliases.map(a => h('li.group-row.ing-alias', null,
+        h('span.ing-alias-name', null, a.name),
+        h('button.link-btn.ing-unalias', { type: 'button', 'aria-label': t('ing.aliasRemoveLabel', { alias: a.name }), dataset: { fid: 'ing-unalias-' + hash64(a.key) },
+          onclick: () => removeAlias(a.name) }, t('ing.aliasRemove'))))) : null,
+      h('p.f-help.ing-alias-help', null, t(row.aliases.length ? 'ing.aliasHelp' : 'ing.aliasNone', { name })),
+      merge ? h('div.est-acts', null, h('button.link-btn', { type: 'button', 'aria-label': t('ing.mergeLabel', { name }), 'aria-haspopup': 'dialog', dataset: { fid: 'ing-merge' },
+        onclick: () => aliasPicker(ctx, { mode: 'into', name, key: row.key, done: changed }) }, t('ing.mergeInto'))) : null);
+
     // ---------- 忘掉 ----------
     const forget = row.own ? h('div.ing-foot', null, h('button.btn.block.danger', { type: 'button', dataset: { fid: 'ing-forget' }, onclick: () => forgetIt() }, t('ing.forget'))) : null;
 
-    box.replaceChildren(...[head, catRow, nut, weights, h('div.group.ing-staple', null, staple), storeRow, forget].filter(Boolean));
+    box.replaceChildren(...[head, catRow, nut, weights, h('div.group.ing-staple', null, staple), storeRow, aliases, forget].filter(Boolean));
+  }
+
+  /**
+   * 别名的面板：是哪一样的别名（点了在同一个面板里换成那一样的：打开它的页面拿着的还是这一个面板，数据变了照样重画）、「不再是别名」。
+   * 那一行下面写着那一样现在的分类：别名的面板上最常想知道的就是「它算哪一类」，不用再点一下。读屏念的名字说点了去哪（看得见的字在最前面）
+   */
+  function drawAlias(ali) {
+    s.setTitle(ali.name);
+    const into = ali.into, main = ingredientRow(ctx.state, into);
+    box.replaceChildren(...[
+      normName(nameHead(written)) !== normName(written) ? h('p.f-help.ing-based', null, t('ing.basedOn', { written: String(written).trim(), name: ali.name })) : null,
+      h('div.group.ing-alias-of', null, h('button.group-row.go.ing-alias-go', { type: 'button', 'aria-label': t('ing.aliasOfLabel', { into }),
+        ...(main ? { 'aria-describedby': 'ing-alias-of-cat' } : {}), dataset: { fid: 'ing-alias-of' },
+        onclick: () => { written = into; draw(); const el = box.querySelector('[data-fid="ing-cat"]'); if (el) el.focus(); } },
+        h('span.ing-alias-of-text', null, h('span.ing-alias-of-t', null, t('ing.aliasOf', { into })),
+          main ? h('span.ing-alias-of-cat', { id: 'ing-alias-of-cat' }, t('ing.aliasOfCat', { cat: catLabel(ctx.state, main.category.id) })) : null))),
+      h('p.f-help', null, t('ing.aliasOfHelp', { into })),
+      h('div.ing-foot', null, h('button.btn.block', { type: 'button', dataset: { fid: 'ing-unalias' }, onclick: () => {
+        ctx.mutate(x => unalias(x, ali.name, Date.now()), { undoLabel: t('ing.unaliased', { alias: ali.name, into }) });
+        changed();
+        const el = box.querySelector('[data-fid="ing-cat"]');
+        if (el) el.focus();
+      } }, t('ing.unalias'))),
+    ].filter(Boolean));
   }
 
 
@@ -145,6 +191,14 @@ export function ingredientSheet(ctx, written, { onChange = null, onClose = null 
     const label = t(choice === 'auto' ? 'ing.catAutoSet' : 'ing.catSet', { name, cat }) + (p.moved ? t('ing.moved', { n: p.moved }) : '');
     ctx.mutate(x => setIngredientCategory(x, name, choice, Date.now()), { undoLabel: label });
     changed();
+  }
+  /** 拿掉一个别名：它变回独立的一样，什么设置也没有（搬过来的不搬回去） @param {string} alias */
+  function removeAlias(alias) {
+    const name = nameOf();
+    ctx.mutate(x => unalias(x, alias, Date.now()), { undoLabel: t('ing.unaliased', { alias, into: name }) });
+    changed();
+    const el = box.querySelector('[data-fid="ing-alias-add"]');
+    if (el && !box.contains(document.activeElement)) el.focus();
   }
   function setStore(v) {
     const name = nameOf(), id = v === 'auto' ? null : v;
@@ -176,6 +230,102 @@ export function ingredientSheet(ctx, written, { onChange = null, onClose = null 
   const s = ctx.sheet(box, { title: nameOf(), cls: 'ing-sheet-dlg', onClose: () => { open = false; if (onClose) queueMicrotask(onClose); } });
   draw();
   return { refresh, isOpen: () => open };
+}
+
+/**
+ * 选一样食材设别名（第 21 步）：mode 'add'（「加别名」：选的那一样变成 name 的别名）/ 'into'（「合并到…」：name 变成选的那一样的别名）。
+ * 搜「食材」页的那些（ingredientIndex：名字、写过的写法、别名都算；不列它自己，它的别名本来就在它那一行里不另列），按名字排、开头对上的在前；
+ * 写的字不是哪一样的名字时多一个「把「…」加成别名」（新的一样；现在是别的一样的别名的，说一句会改过来）。
+ * 选了：先在拷贝上算一遍（aliasPreview），别名那边有自己的设置、带着别名的先问（说哪几样并进来、哪几样照那一样的），再一次 ctx.mutate，提示条能撤销
+ * @param {any} ctx @param {{ mode: 'add' | 'into', name: string, key: string, done: () => void }} opts
+ */
+export function aliasPicker(ctx, { mode, name, key, done }) {
+  const lang = ctx.lang(), collator = collatorFor(lang);
+  const q = h('input.f-in.rep-q.ali-q', { type: 'search', placeholder: t('ing.pickPh'), 'aria-label': t('ing.pickPh'), autocomplete: 'off', autocorrect: 'off',
+    autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', maxlength: 100, dataset: { fid: 'ali-q' },
+    oninput: (e) => { if (!composing(e)) drawHits(); }, oncompositionend: () => drawHits(),
+    // 回车只在没有歧义时选（drawHits 的 enterBtn：「把「…」加成别名」那一项、名字就是写的那一样）：选了就改数据，搜到的第一个不一定是要的
+    // （「藕」的「加别名」里打「藕」，第一个是「藕粉」）。别的时候和「指定成…」的搜索一样只收起键盘，看下面搜到的
+    onkeydown: onEnter(() => { if (enterBtn) enterBtn.click(); else q.blur(); }) });
+  const note = h('p.f-help.rep-none.ali-note', { role: 'status' });
+  const hitsEl = h('ul.group.rep-hits.ali-hits');
+
+  const typedText = () => String(q.value || '').trim();
+  /** 回车选哪一个（没有歧义的那个；没有 → null） @type {any} */
+  let enterBtn = null;
+  /** 能选的几样：不是它自己；按名字，开头就是搜索词的在前 */
+  function options() {
+    const head = normName(typedText());
+    return ingredientIndex(ctx.state, { query: typedText(), collator }).flatMap(g => g.rows).filter(r => r.key !== key)
+      .sort((a, b) => (head ? Number(!normName(a.name).startsWith(head)) - Number(!normName(b.name).startsWith(head)) : 0) || collator.compare(a.name, b.name));
+  }
+  function drawHits() {
+    const typed = typedText(), rows = options().slice(0, 50);
+    const items = [];
+    let msg = '';
+    enterBtn = null;
+    if (typed) {
+      const ik = ingredientKey(typed), ck = canonicalKey(ctx.state, typed);
+      if (ik === key) msg = t('ing.pickSelf', { name });
+      // 写的已经是这一样的别名：加别名时说已经是了；合并到…时也这么说（它在这一样的一行里，不在下面列着，不说的话看着像「找不到」）
+      else if (ck === key) msg = t('ing.pickAlready', { q: nameHead(typed), name });
+      // 「合并到…」写的是别的一样的别名：那一样本来就在下面（搜别名也找得到），不另给一个
+      else if (!rows.some(r => r.key === ik) && (mode === 'add' || ck === ik)) {
+        // 写的是别的一样的别名：加成这一样的别名就是从那一样那里挪过来
+        const other = ck !== ik ? canonicalName(ctx.state, typed) : '';
+        const label = mode === 'add' ? t('ing.pickNew', { q: nameHead(typed) }) : t('ing.pickNewInto', { q: nameHead(typed) });
+        const btn = h('button.group-row.rep-hit.go.ali-new', { type: 'button', dataset: { fid: 'ali-new' },
+          onclick: () => (mode === 'add' ? choose(typed, name, nameHead(typed), name) : choose(name, typed, name, other || nameHead(typed))) },
+          h('span.rep-name', null, label), other && mode === 'add' ? h('span.rep-n', null, t('ing.pickMove', { into: other })) : null);
+        items.push(h('li', null, btn));
+        enterBtn = btn;
+      }
+    }
+    const exact = typed && !msg ? ingredientKey(typed) : '';
+    rows.forEach((r) => {
+      const btn = h('button.group-row.rep-hit.go.ali-hit', { type: 'button', dataset: { fid: 'ali-hit-' + hash64(r.key) },
+        onclick: () => (mode === 'add' ? choose(r.name, name, r.name, name) : choose(name, r.name, name, r.name)) },
+        h('span.rep-name', null, r.name),
+        r.aliases.length ? h('span.rep-n', null, t('ing.aliasLine', { names: listJoin(r.aliases.map(a => a.name), lang) })) : null);
+      // 写的就是这一样（名字、带说明的写法）：回车选它
+      if (exact && !enterBtn && r.key === exact) enterBtn = btn;
+      items.push(h('li', null, btn));
+    });
+    if (!msg && !items.length) msg = typed ? t('ing.noHits', { q: typed }) : t('ing.pickNone');
+    note.textContent = msg;
+    note.hidden = !msg;
+    hitsEl.hidden = !items.length;
+    hitsEl.replaceChildren(...items);
+  }
+  /** alias 变成 into 的别名：有要并进去的先问。an / inn：提示里写的两个名字 @param {string} alias @param {string} into @param {string} an @param {string} inn */
+  async function choose(alias, into, an, inn) {
+    const p = aliasPreview(ctx.state, alias, into);
+    if (!p.ok) { note.textContent = t(p.reason === 'loop' ? 'ing.pickSelf' : 'ing.pickNone', { name: inn }); note.hidden = false; return; }
+    if (!p.changed) { note.textContent = t('ing.pickAlready', { q: an, name: inn }); note.hidden = false; return; }
+    if (p.moved.length || p.kept.length || p.aliases) {
+      const parts = (/** @type {string[]} */ xs) => listJoin(xs.map(k => t('ing.part.' + k)), lang);
+      const message = [p.moved.length ? t('ing.aliasMoves', { alias: an, into: inn, parts: parts(p.moved) }) : null,
+        p.kept.length ? t('ing.aliasKeeps', { into: inn, parts: parts(p.kept) }) : null,
+        p.converts ? t('ing.aliasConverts', { into: inn }) : null,
+        p.aliases ? t('ing.aliasCarry', { name: an, n: p.aliases }) : null].filter(Boolean).join(lang === 'en' ? ' ' : '');
+      // 别名自己设了、那一样也设了的（kept）会从别名上清掉，以后拿掉别名也不回来；常吃的会变成食材的营养：都是删东西，焦点先给「取消」
+      const danger = p.kept.length > 0 || p.converts;
+      if (!(await ctx.confirm({ title: t('ing.aliasQ', { alias: an, into: inn }), message, confirmLabel: t('ing.aliasGo'), ...(danger ? { danger: true } : {}) }))) return;
+    }
+    const label = t('ing.aliasSet', { alias: an, into: inn }) + (p.items ? t('ing.moved', { n: p.items }) : '');
+    ctx.mutate(x => aliasInto(x, alias, into, Date.now()), { undoLabel: label });
+    s.close();
+    done();
+  }
+  const s = ctx.sheet(h('div.form.ali', null,
+    h('p.f-help.ali-help', null, t(mode === 'add' ? 'ing.pickHelpAdd' : 'ing.pickHelpInto', { name })),
+    h('div.add-wrap.rep-search', null, icon('search', { cls: 'add-ic' }), q), note, hitsEl), {
+    title: t(mode === 'add' ? 'ing.pickTitleAdd' : 'ing.pickTitleInto', { name }), cls: 'rep-sheet ali-sheet',
+    foot: [h('button.btn', { type: 'button', onclick: () => s.close() }, t('common.cancel'))],
+  });
+  drawHits();
+  q.focus();
+  return s;
 }
 
 /**

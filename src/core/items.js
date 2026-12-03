@@ -6,7 +6,7 @@ import { itemId, normName, writeRecord, deletedRecord, boughtAfter, ITEM_STATUS 
 import { own, isObj, str } from './util.js';
 import { parseQuickAdd, readQty, qtyLabel, QTY_MAX } from './parse.js';
 import { catalogCategory } from './catalog.js';
-import { memoryOf, recordUse, recordPurchase, unrecordPurchase, recordPrefs, categoryChoice, storeChoice, autoNames } from './memory.js';
+import { memoryOf, recordUse, recordPurchase, unrecordPurchase, recordPrefs, categoryChoice, storeChoice, autoNames, ingredientMemory, canonicalName } from './memory.js';
 
 /** @typedef {import('./store.js').State} State */
 /** @typedef {import('./store.js').Item} Item */
@@ -47,8 +47,9 @@ export function categoryFits(state, id, kind) {
  * 新加（或恢复）一样东西时的默认值，见 docs/DATA_MODEL.md 的表：
  *   商店：这一样自己指定的常去的商店（第 20 步）→ 按买过的次数常去的商店 → 清单的默认商店（没删除、没归档）→ 未指定
  *   分类：记住的分类（改成过「未分类」的就是未分类）→ 这条记录上次的分类（恢复时）→ 内置对照（只给食材清单）→ 未分类；都要能给这种清单用
- *   单位：记住的单位 → 这条记录上次的单位 → 空（输入里写了单位由调用的地方优先用）
- * 分类、商店按「一样食材」查（memory.js 的 categoryChoice / storeChoice：canonical 那一条 → 写的名字自己那一条），单位按写的名字
+ *   单位：记住的单位（写的名字自己那一条 → canonical 那一条）→ 这条记录上次的单位 → 空（输入里写了单位由调用的地方优先用）
+ * 分类、商店按「一样食材」查（memory.js 的 categoryChoice / storeChoice：canonical 那一条 → 写的名字自己那一条），单位先按写的名字
+ * （「藕片 1 袋」「藕 2 节」：单位跟着写法走），写的名字没记过单位再用 canonical 那一条的（第 21 步：「莲藕」是「藕」的别名，打「莲藕」用「藕」记住的「节」）
  * @param {State} state @param {List} list @param {string} name @param {Item | null} [prev]
  */
 export function defaultsFor(state, list, name, prev = null) {
@@ -60,8 +61,8 @@ export function defaultsFor(state, list, name, prev = null) {
   // 自动的先按 canonical 的名字认，认不出再按写的名字、写的名字括号前面那段（memory.js 的 autoNames：「藕（切片）」按「藕」认）
   const auto = () => { for (const n of autoNames(state, name)) { const c = catalogCategory(state, n, list.kind); if (c) return c; } return null; };
   const categoryId = chosenNone ? null : fits(cat.id) || fits(prev && prev.categoryId) || auto() || null;
-  const mem = memoryOf(state, name);
-  const unit = (mem && mem.unit) || (prev && prev.unit) || '';
+  const mem = memoryOf(state, name), cm = ingredientMemory(state, name);
+  const unit = (mem && mem.unit) || (cm && cm.unit) || (prev && prev.unit) || '';
   return { storeId, categoryId, unit };
 }
 
@@ -138,7 +139,8 @@ const ofSource = (key, source) => key === source || key.startsWith(source + '#')
  *   有、而且是「要买」或「以后再说」→ 在它的 needs 里放这个来源（已经有同一个键就替换），状态变成「要买」，自己加的不动；
  *   有、但已买或已清除，或者没有 → 新建 / 恢复成「要买」：自己加的设成 null、needs 清空后只放这个来源（上一次买过的那一轮不算了），
  *     商店、分类、单位照「新加一样东西时的默认值」（defaultsFor），memory 记一次用过（和 addItem 一样：已经在清单上的不算）。
- * 同一次里同名（normName）的几行：单位一样的相加，单位不一样的另记一份（键 '<来源>#2'、'#3'…，removeNeeds 一起拿掉）。
+ * 同一次里同名（normName）的几行：单位一样的相加，单位不一样的另记一份（键 '<来源>#2'、'#3'…，removeNeeds 一起拿掉）；
+ * 相加的几行食谱里的写法（ing）不一样（第 21 步：同一道菜里「莲藕」「藕」都放在「藕」上）：这一份记 canonical 的名字（就是这一样）。
  * 返回 { added：新建 / 恢复了几样, updated：记进已有的几样, ids }；清单不在 → null
  * @param {State} state @param {string} listId @param {NeedLine[]} lines @param {string} source
  * @param {{ label?: string, recipeId?: string | null }} [meta] @param {number} [now]
@@ -156,8 +158,10 @@ export function addNeeds(state, listId, lines, source, { label = '', recipeId = 
     if (!byName.has(key)) byName.set(key, { name, parts: [] });
     const g = /** @type {{ name: string, parts: { qty: number | null, unit: string, ing: string }[] }} */ (byName.get(key));
     const same = g.parts.find(p => normName(p.unit) === normName(unit));
-    if (same) same.qty = same.qty == null ? qty : qty == null ? same.qty : Math.round((same.qty + qty) * 1000) / 1000;
-    else g.parts.push({ qty, unit, ing });
+    if (same) {
+      same.qty = same.qty == null ? qty : qty == null ? same.qty : Math.round((same.qty + qty) * 1000) / 1000;
+      if (normName(same.ing || name) !== normName(ing || name)) same.ing = canonicalName(state, same.ing || name);
+    } else g.parts.push({ qty, unit, ing });
   }
   let added = 0, updated = 0;
   /** @type {string[]} */

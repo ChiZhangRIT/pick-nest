@@ -864,6 +864,7 @@ p.rcp-source { color: var(--ink-2); overflow-wrap: anywhere; }
 .atl-sub { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 13px; line-height: 1.35; color: var(--muted); }
 .atl-qty { color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .atl-have { color: var(--accent-text); }
+.atl-as { overflow-wrap: anywhere; }
 .atl-staple { flex: none; }
 .atl-row:has(.atl-box:not(:checked)) .atl-name, .atl-row:has(.atl-box:not(:checked)) .atl-qty { color: var(--muted); }
 /* 清单页的联想：「用到它的食谱」小标题和食谱那几项 */
@@ -1153,7 +1154,8 @@ body .recovery-screen .page { padding: 0 max(16px, env(safe-area-inset-right)) m
 .est-why { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .est-missing .est-why { color: var(--warn); }
 .est-acts { display: flex; flex-wrap: wrap; gap: 0 14px; margin: 2px 0 -6px; }
-.est-acts .link-btn { min-height: 36px; padding: 4px 0; font-size: 14px; }
+/* 字按钮至少 44 高才好点；上下各 -4px 让它占的地方还是 36，排版和以前一样（折成两行时点的地方叠 8px，后面那个在上面） */
+.est-acts .link-btn { min-height: 44px; margin: -4px 0; padding: 4px 0; font-size: 14px; }
 .est-manual { margin-top: 20px; }
 .est-caveat { margin-top: 18px; }
 .est-hits { margin-top: 10px; }
@@ -1276,3 +1278,17 @@ body .recovery-screen .page { padding: 0 max(16px, env(safe-area-inset-right)) m
 .ing-wt-new { display: flex; gap: 8px; }
 .ing-wt-new .ing-wt-unit { flex: 1.2; min-width: 0; }
 .ing-wt-new .nut-in { flex: 1; min-width: 0; }
+/* 别名（第 21 步）：「食材」页名字下面一行「别名：莲藕、藕片」；面板里一节，每个别名一行、右边「拿掉」；别名自己的面板是一行「是「藕」的别名 ›」 */
+.ing-aka { color: var(--muted); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+.ing-alias-list { margin-bottom: 6px; }
+.ing-alias { min-height: 48px; padding-top: 2px; padding-bottom: 2px; padding-right: 8px; }
+.ing-alias-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ing-unalias { flex: none; min-width: 44px; font-size: 14px; }
+.ing-alias-help { margin: 0 2px; }
+.ing-aliases .est-acts { margin-top: 2px; }
+.ing-alias-of { margin-top: 4px; }
+.ing-alias-go { min-height: 52px; }
+.ing-alias-of-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px 0; }
+.ing-alias-of-t { font-size: 17px; overflow-wrap: anywhere; }
+.ing-alias-of-cat { font-size: 13px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.ali-help { margin: -4px 2px 12px; }

@@ -497,6 +497,7 @@ test('点的地方够大：食谱页那一行的名字按钮撑满整行（数�
   assert.match(rule('.est-name-btn::after'), /inset: -10px -14px/);
   assert.match(rule('.est-line .est-acts'), /position: relative/);
   assert.match(rule('.ing-sec-head .link-btn'), /min-width: 44px; min-height: 44px/);
+  assert.match(rule('.est-acts .link-btn'), /min-height: 44px; margin: -4px 0/, '「指定成…」「自己填」「合并到…」至少 44 高，占的地方还是 36');
   assert.match(rule('.ing-search'), /margin: 12px 0 2px/);
   assert.match(rule('.ing-name'), /-webkit-line-clamp: 2/);
 });

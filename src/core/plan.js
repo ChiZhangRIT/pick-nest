@@ -7,6 +7,9 @@
 // 已经加进清单的那一份跟着菜走（「来自食谱的数量」的规则，docs/DATA_MODEL.md）：删掉 → 拿掉；改人数 → 还没买的按新人数重算；
 // 换食谱 → 旧的拿掉、新的加上（已经为这道菜买过的不再加）；挪日子 → 还是同一道菜，清单不动。已买、已清除的一律不动，
 // 拿掉以后什么都不剩（没有自己加的、也没有别的菜）的东西软删除。都在调用的地方的一次 ctx.mutate 里，一起撤销。
+// 第 21 步的别名：清单上那一样叫 canonicalName（「莲藕」是「藕」的别名 → 「藕」；没有别名的照食谱里写的），两道菜「莲藕」「藕」合成一行「藕」；
+// 认「这道菜的这一样」（portionKeys / portionNames、再生成时留哪几样、买过没有）都按 nameKey（canonicalName 的 normName），设别名以前就在清单上的
+// 「莲藕」也认得是这一样（就地换它那一份，不合并、不改名）。食谱里写的名字和清单上的不一样时那一份记着它（needs.name，addNeeds 的 ing）。
 // 写法和 items.js 一样：操作函数直接改传进来的 state，记录经过 writeRecord / deletedRecord。日子是本地日期 'YYYY-MM-DD'（dates.js）。
 import { normName, writeRecord, deletedRecord, newId, live, itemId, MEALS } from './store.js';
 import { own, isObj, str } from './util.js';
@@ -14,7 +17,7 @@ import { readQty } from './parse.js';
 import { isDay } from './dates.js';
 import { liveList, addNeeds, removeNeeds, sourceItems, needsFrom, needName, totalLabel, NEED_MAX } from './items.js';
 import { liveRecipe, scaleIngredients, orderedIngredients, SERVINGS_MAX } from './recipes.js';
-import { isStaple, setStaple } from './memory.js';
+import { isStaple, setStaple, canonicalName } from './memory.js';
 
 /** @typedef {import('./store.js').State} State */
 /** @typedef {import('./store.js').PlanEntry} PlanEntry */
@@ -164,17 +167,24 @@ export function deleteEntry(state, id, now = Date.now()) {
  */
 const isOpen = (state, it) => !it.deleted && (it.status === 'need' || it.status === 'later') && !!liveList(state, it.listId);
 /**
- * 这道菜在这样东西上的那几份是食谱里的哪一样、什么单位：normName(食谱里的名字) + '\n' + normName(单位)。同名不同单位的分开记成 'p:<id>'、'p:<id>#2'；
- * 名字用 needName：清单上改过名的（有机五花肉）还认得是「五花肉」
- * @param {Item} it @param {string} source
+ * 一样食材在清单上叫什么的 normName（第 21 步：canonicalName——「莲藕」「藕」都是「藕」；没有别名的就是写的名字）。
+ * 同一道菜的这一样、计划里合成一行、买过没有，都按它比
+ * @param {State} state @param {unknown} name
  */
-const portionKeys = (it, source) => new Set(needsFrom(it, source).map(([, n]) => normName(needName(it, n)) + '\n' + normName(str(n.unit))));
-/** 这道菜在这样东西上的那几份是食谱里的哪几样（normName） @param {Item} it @param {string} source */
-const portionNames = (it, source) => new Set(needsFrom(it, source).map(([, n]) => normName(needName(it, n))));
+const nameKey = (state, name) => normName(canonicalName(state, name));
 /**
- * 这几道菜在这张清单上的那几份落在哪几样「改过名的」东西上：食谱里的名字（normName）→ 那样东西（还没买的）。
+ * 这道菜在这样东西上的那几份是食谱里的哪一样、什么单位：nameKey(食谱里的名字) + '\n' + normName(单位)。同名不同单位的分开记成 'p:<id>'、'p:<id>#2'；
+ * 名字用 needName：清单上改过名的（有机五花肉）还认得是「五花肉」
+ * @param {State} state @param {Item} it @param {string} source
+ */
+const portionKeys = (state, it, source) => new Set(needsFrom(it, source).map(([, n]) => nameKey(state, needName(it, n)) + '\n' + normName(str(n.unit))));
+/** 这道菜在这样东西上的那几份是食谱里的哪几样（nameKey） @param {State} state @param {Item} it @param {string} source */
+const portionNames = (state, it, source) => new Set(needsFrom(it, source).map(([, n]) => nameKey(state, needName(it, n))));
+/**
+ * 这几道菜在这张清单上的那几份落在哪几样「改过名的」东西上：食谱里的名字（nameKey）→ 那样东西（还没买的）。
  * 「五花肉」在清单上改成了「有机五花肉」（换了商店、写了备注）：还是这一样，再生成、换食谱时就地换它上面的那一份，
- * 不另加一条「五花肉」（一道菜算在两行上），也不把它当成这几道菜不要了的拿掉（备注、商店跟着没了）
+ * 不另加一条「五花肉」（一道菜算在两行上），也不把它当成这几道菜不要了的拿掉（备注、商店跟着没了）。
+ * 设别名以前就在清单上的「莲藕」（第 21 步）也是：nameKey 是「藕」、它自己叫「莲藕」，就地换它上面的那一份
  * @param {State} state @param {string[]} sources @param {string} listId @returns {Map<string, Item>}
  */
 function renamedHomes(state, sources, listId) {
@@ -183,16 +193,19 @@ function renamedHomes(state, sources, listId) {
   for (const it of Object.values(isObj(state.data.items) ? state.data.items : {})) {
     if (!it || it.listId !== listId || !isOpen(state, it)) continue;
     const self = normName(it.name);
-    for (const src of sources) for (const k of portionNames(it, src)) if (k !== self && !m.has(k)) m.set(k, it);
+    for (const src of sources) for (const k of portionNames(state, it, src)) if (k !== self && !m.has(k)) m.set(k, it);
   }
   return m;
 }
-/** 一行要放到清单上的哪一样：改过名的那一样（renamedHomes）；没有就按食谱里的名字（addNeeds 按名字找、没有就新建） @param {Map<string, Item>} homes @param {{ name: string, qty: number | null, unit: string }} ln */
-const toHome = (homes, ln) => { const it = homes.get(normName(ln.name)); return it ? { ...ln, name: it.name, ing: ln.name } : ln; };
+/**
+ * 一行要放到清单上的哪一样：改过名的那一样（renamedHomes）；没有就按 canonicalName（addNeeds 按名字找、没有就新建；没有别名的就是食谱里的名字）
+ * @param {State} state @param {Map<string, Item>} homes @param {{ name: string, qty: number | null, unit: string }} ln
+ */
+const toHome = (state, homes, ln) => { const it = homes.get(nameKey(state, ln.name)); return { ...ln, name: it ? it.name : canonicalName(state, ln.name), ing: ln.name }; };
 /**
  * 这道菜现在在清单上的那一份：
  *   open：还没买的（清单 → 那几样东西）；
- *   bought：已经为它买过的名字（normName）——已买、已清除的东西上还带着它的那一份，或者买过以后又加回来、记在 boughtFor 里的（items.js 的 newRound）；哪张清单都算；
+ *   bought：已经为它买过的名字（nameKey）——已买、已清除的东西上还带着它的那一份，或者买过以后又加回来、记在 boughtFor 里的（items.js 的 newRound）；哪张清单都算；
  *   lists：在哪几张清单上（还没买的在前）。
  * 要买的时候自己删掉的（软删除、状态还是要买）不算还要买，也不算买过
  * @param {State} state @param {string} source
@@ -209,8 +222,8 @@ function portionOf(state, source) {
     const mine = needsFrom(it, source).length > 0;
     if (mine && isOpen(state, it)) { if (!open.has(it.listId)) open.set(it.listId, []); /** @type {Item[]} */ (open.get(it.listId)).push(it); }
     if ((mine && it.status === 'done') || (isObj(it.boughtFor) && own(it.boughtFor, source) != null)) {
-      bought.add(normName(it.name));
-      if (it.status === 'done') for (const k of portionNames(it, source)) bought.add(k);   // 改过名以后买的：食谱里的名字也算买过
+      bought.add(nameKey(state, it.name));
+      if (it.status === 'done') for (const k of portionNames(state, it, source)) bought.add(k);   // 改过名以后买的：食谱里的名字也算买过
       boughtLists.add(it.listId);
     }
   }
@@ -269,13 +282,13 @@ function rescale(state, e, now) {
     const lines = [];
     for (const it of its) {
       // 按食谱里的名字 + 单位对（needName：清单上改过名的还认得）；放回去时按这样东西现在的名字（addNeeds 按名字找它），食谱里的名字另记着
-      const parts = needsFrom(it, source), keys = portionKeys(it, source);
-      const fresh = ings.filter(g => keys.has(normName(g.name) + '\n' + normName(g.unit.trim())));
+      const parts = needsFrom(it, source), keys = portionKeys(state, it, source);
+      const fresh = ings.filter(g => keys.has(nameKey(state, g.name) + '\n' + normName(g.unit.trim())));
       if (!fresh.length) continue;
       lines.push(...fresh.map(g => ({ ...needLine(g), name: it.name, ing: g.name.trim() })));
       // 同一样东西上这道菜别的单位的那一份，食谱里已经没有了：照原来的留着（addNeeds 会换掉这个来源所有的键，不放回去就丢了）
       for (const [, n] of parts) {
-        if (!fresh.some(g => normName(g.name) === normName(needName(it, n)) && normName(g.unit.trim()) === normName(str(n.unit)))) lines.push({ name: it.name, qty: n.qty, unit: str(n.unit), ing: needName(it, n) });
+        if (!fresh.some(g => nameKey(state, g.name) === nameKey(state, needName(it, n)) && normName(g.unit.trim()) === normName(str(n.unit)))) lines.push({ name: it.name, qty: n.qty, unit: str(n.unit), ing: needName(it, n) });
       }
     }
     targets.set(listId, lines);
@@ -294,16 +307,16 @@ function swapRecipe(state, e, now) {
   if (!lists.length) return 0;
   const source = planSource(e.id);
   const to = lists.find(l => liveList(state, l));
-  const openNames = new Set([...open.values()].flat().flatMap(it => [...portionNames(it, source)]));
+  const openNames = new Set([...open.values()].flat().flatMap(it => [...portionNames(state, it, source)]));
   // 现在还在清单上要买的（新旧都要的）一律就地换成新的用量：常备品、可选的、买过的那几条默认只管还没在清单上的——
   // 自己勾上的生抽、香菜（家里没了）换一道也用它们的菜，不能被拿掉
   const ings = dishIngredients(state, e).filter(g => {
-    const nk = normName(g.name);
+    const nk = nameKey(state, g.name);
     return openNames.has(nk) || (!g.optional && !isStaple(state, g.name) && !bought.has(nk));
   }).map(needLine);
   const before = snapshot(state);
   const homes = to ? renamedHomes(state, [source], to) : new Map();
-  const targets = to ? new Map([[to, ings.map(ln => toHome(homes, ln))]]) : new Map();
+  const targets = to ? new Map([[to, ings.map(ln => toHome(state, homes, ln))]]) : new Map();
   putPortion(state, e, targets, now);
   dropPortion(state, e, targets, now);
   return changedSince(state, before);
@@ -311,11 +324,13 @@ function swapRecipe(state, e, now) {
 
 // ---------- 生成购物清单 ----------
 /**
- * @typedef {{ entryId: string, date: string, meal: Meal, title: string, qty: number | null, unit: string, state: 'new' | 'added' | 'bought' }} LineSource
- * 一行里一道菜的那一份：state 'added' 这道菜的这一样已经在清单上（还没买：再生成是替换）；'bought' 已经为这道菜买过（已买、已清除）
- * @typedef {{ key: string, name: string, unit: string, qty: number | null, sources: LineSource[], optional: boolean, staple: boolean,
+ * @typedef {{ entryId: string, date: string, meal: Meal, title: string, qty: number | null, unit: string, state: 'new' | 'added' | 'bought', ing: string }} LineSource
+ * 一行里一道菜的那一份：state 'added' 这道菜的这一样已经在清单上（还没买：再生成是替换）；'bought' 已经为这道菜买过（已买、已清除）；
+ * ing：这道菜里这一样写的名字（同一道菜里两种写法「莲藕」「藕」合在一起时是 listName）
+ * @typedef {{ key: string, name: string, listName: string, unit: string, qty: number | null, sources: LineSource[], optional: boolean, staple: boolean,
  *   have: Item | null, haveLabel: string, added: boolean, addedLabel: string, bought: boolean, checked: boolean }} PlanLine
- * key：normName(名字) + '\n' + normName(单位)（同名同单位的合成一行）；qty：这一行勾上会加多少（还没买过的那几道加起来；都买过了就是全部）；
+ * key：nameKey(名字) + '\n' + normName(单位)（同一样同单位的合成一行：第 21 步「莲藕」「藕」是一行）；name：食谱里写的（第一次出现的写法）；
+ * listName：加到清单上叫什么（canonicalName；have 是改过名的那一样时照 have 的名字）；qty：这一行勾上会加多少（还没买过的那几道加起来；都买过了就是全部）；
  * optional：每道菜里都是可选的；staple：常备品；have / haveLabel：要加到的清单上已经有的（要买、以后再说）和它现在显示的数量；
  * added：有一道菜的已经在清单上；addedLabel：have 上这几道菜加过的一共多少（再生成就是换掉这一份，页面要和「清单上一共」分开说）；
  * bought：每道菜的都已经买过；checked：默认勾不勾
@@ -326,7 +341,7 @@ const plus = (a, b) => (a == null ? b : b == null ? a : Math.min(NEED_MAX, Math.
 const addingSources = (line) => { const fresh = line.sources.filter(s => s.state !== 'bought'); return fresh.length ? fresh : line.sources; };
 
 /**
- * 「生成购物清单」面板里的每一行：from 到 to 这几天连着食谱（还在）的菜，按各自的人数换算（scaleIngredients），同名（normName）同单位的合成一行，
+ * 「生成购物清单」面板里的每一行：from 到 to 这几天连着食谱（还在）的菜，按各自的人数换算（scaleIngredients），同一样（nameKey）同单位的合成一行，
  * 写着来自哪几道菜；单位不一样的分开。默认勾不勾（checked）：
  *   这道菜的这一样已经在清单上（added）→ 勾着（再生成是替换，不会多；不勾就是不要了，确认时拿掉）；
  *   常备品、可选的不勾；每道菜的都已经买过的（bought）不勾（买完了再生成一次，不会又把买过的放回清单上）；别的勾着。
@@ -349,21 +364,21 @@ export function planLines(state, from, to, { listId = null } = {}) {
     // 这道菜已经在清单上（还没买）的那几行：名字 + 单位。同名不同单位的分开算：生成时只勾了「牛奶 ml」，「牛奶 杯」不算加过
     /** @type {Set<string>} */
     const addedKeys = new Set();
-    for (const its of open.values()) for (const it of its) for (const k of portionKeys(it, source)) addedKeys.add(k);
+    for (const its of open.values()) for (const it of its) for (const k of portionKeys(state, it, source)) addedKeys.add(k);
     for (const g of dishIngredients(state, e)) {
-      const name = g.name.trim(), unit = g.unit.trim(), nk = normName(name), key = nk + '\n' + normName(unit);
+      const name = g.name.trim(), unit = g.unit.trim(), listName = canonicalName(state, name), nk = normName(listName), key = nk + '\n' + normName(unit);
       let line = byKey.get(key);
       if (!line) {
-        line = { key, name, unit, qty: null, sources: [], optional: true, staple: false, have: null, haveLabel: '', added: false, addedLabel: '', bought: false, checked: false };
+        line = { key, name, listName, unit, qty: null, sources: [], optional: true, staple: false, have: null, haveLabel: '', added: false, addedLabel: '', bought: false, checked: false };
         byKey.set(key, line);
       }
       line.optional = line.optional && g.optional;
       let src = line.sources.find(x => x.entryId === e.id);
       if (!src) {
         // 还在清单上要买的先算：买过、又自己勾上再买一次的是「加过」（再生成是替换），不能当成买过的不勾、确认时拿掉
-        src = { entryId: e.id, date: e.date, meal: e.meal, title: r.name.trim(), qty: null, unit, state: addedKeys.has(key) ? 'added' : bought.has(nk) ? 'bought' : 'new' };
+        src = { entryId: e.id, date: e.date, meal: e.meal, title: r.name.trim(), qty: null, unit, state: addedKeys.has(key) ? 'added' : bought.has(nk) ? 'bought' : 'new', ing: name };
         line.sources.push(src);
-      }
+      } else if (normName(src.ing) !== normName(name)) src.ing = listName;   // 同一道菜里两种写法：这一份就是这一样
       src.qty = plus(src.qty, g.qty);
     }
   }
@@ -372,8 +387,9 @@ export function planLines(state, from, to, { listId = null } = {}) {
   for (const line of lines) {
     line.staple = isStaple(state, line.name);
     // 这几道菜的这一样已经在一样改过名的东西上：就是它（确认时就地换它的那一份）；不然按名字找
-    const it = list ? homes.get(normName(line.name)) || own(items, itemId(state, list.id, line.name)) : null;
+    const it = list ? homes.get(normName(line.listName)) || own(items, itemId(state, list.id, line.listName)) : null;
     line.have = it && isOpen(state, it) ? it : null;
+    if (line.have) line.listName = line.have.name;
     line.haveLabel = line.have ? totalLabel(line.have) : '';
     line.added = line.sources.some(s => s.state === 'added');
     if (line.have && line.added) {
@@ -430,9 +446,9 @@ export function generateList(state, { from, to, listId, keys = null, staples = {
   const per = new Map(dishes.map(e => [e.id, []]));
   for (const line of lines) {
     if (!pick.has(line.key)) continue;
-    // 放到 have 上（改过名的那一样就是它）；食谱里的名字另记着（addNeeds 的 ing），下次还认得
-    const name = line.have ? line.have.name : line.name;
-    for (const s of addingSources(line)) /** @type {any[]} */ (per.get(s.entryId)).push({ name, qty: s.qty, unit: s.unit, ing: line.name });
+    // 放到 have 上（改过名的那一样就是它）、没有就是 listName（第 21 步：别名放在它是别名的那一样上）；食谱里的名字另记着（addNeeds 的 ing），下次还认得
+    const name = line.have ? line.have.name : line.listName;
+    for (const s of addingSources(line)) /** @type {any[]} */ (per.get(s.entryId)).push({ name, qty: s.qty, unit: s.unit, ing: s.ing });
   }
   const before = snapshot(state);
   /** @param {PlanEntry} e */

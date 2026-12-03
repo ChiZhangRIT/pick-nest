@@ -232,7 +232,7 @@ export function validateIngredientInput(input) {
 }
 
 /**
- * 记下一样食材自己的说法（估算的明细里「指定成…」「自己填」）：按名字（nameHead）一条，以后所有食谱里的这一样都按它算。
+ * 记下一样食材自己的说法（估算的明细里「指定成…」「自己填」）：按这一样食材 canonical 的名字（nameHead；第 21 步走别名）一条，以后所有食谱里的这一样都按它算。
  *   ref：指定成表里的这一样（id），自己填过的每 100 g 不再用（清掉：指定就是说「按表里那一样算」）；
  *   per：自己填的每 100 g（四样都照这次的，空着的是没填）；grams + unit：一{unit}多重（null = 不要了），记在 unitKey(unit) 上。
  * 只给了的才改；改的时候保留 createdAt（不然合并时会被当成「各自从头建的」）；「用回自动认的」以后再存，也用删掉的那一条的 createdAt
@@ -253,7 +253,8 @@ export function saveIngredientFood(state, name, input, now = Date.now()) {
  * @returns {{ ok: true, rec: Record<string, any> } | { ok: false, errors: Record<string, string> }}
  */
 export function ingredientRecord(state, name, input, now = Date.now()) {
-  const key = nameHead(name);
+  // 记在这一样食材 canonical 的那一条上（第 21 步：「莲藕」是「藕」的别名时记在「藕」上，和查的时候 ingredientFood 一样）
+  const key = nameHead(canonicalName(state, name));
   if (!normName(key)) return { ok: false, errors: { name: 'est.err.name' } };
   const v = validateIngredientInput({ per: input.per, grams: input.grams });
   /** @type {Record<string, string>} */
@@ -264,14 +265,7 @@ export function ingredientRecord(state, name, input, now = Date.now()) {
   const u = v.grams !== undefined ? unitKey(input.unit) : '';
   if (v.grams !== undefined && !u) errors.grams = 'est.err.grams';
   if (Object.keys(errors).length) return { ok: false, errors };
-  const id = foodId(key), prev = liveFood(state, id);
-  const dead = prev ? null : own(isObj(state.data.foods) ? state.data.foods : {}, id);
-  const born = dead && Number(dead.createdAt) >= 0 ? Number(dead.createdAt) : now;
-  /** @type {Record<string, any>} */
-  const rec = prev && prev.kind === 'ingredient' ? structuredClone(prev)
-    : prev ? { ...structuredClone(prev), kind: 'ingredient', perUnit: '100g', per: normalizeNutrition(null), grams: {}, ref: null, serving: '', estimated: false }
-    : { id, name: key, kind: 'ingredient', per: normalizeNutrition(null), perUnit: '100g', grams: {}, ref: null, uses: 0, lastAt: 0, createdAt: born };
-  rec.name = key;
+  const rec = foodBase(state, key, now);
   if (ref !== undefined) { rec.ref = ref; rec.per = normalizeNutrition(null); }
   if (v.per !== undefined) rec.per = v.per;
   // 又说了营养（指定成的、填了至少一样）：不再是「用回自动认的」（clearIngredientNutrition 的 auto），合并时照常补
@@ -279,6 +273,25 @@ export function ingredientRecord(state, name, input, now = Date.now()) {
   if (v.grams !== undefined) { if (v.grams == null) delete rec.grams[u]; else rec.grams[u] = v.grams; }
   if (!hasNutrition(rec.per) && !(rec.ref && foodById(rec.ref)) && !findFood(key) && !findFood(name)) return { ok: false, errors: { kcal: 'est.err.needPer' } };
   return { ok: true, rec };
+}
+
+/**
+ * 食材的说法那一条要从什么改起（不改数据）：已经是食材的 → 拷贝；同名的是常吃的（kind 'food'）→ 变成食材的这一条（每份的营养、单位重量、指定、
+ * 一份多少清掉，createdAt、uses 留着）；没有 → 空的一条，「用回自动认的」删掉过的用删掉那条的 createdAt（见 ingredientRecord）。
+ * name 是这一条的名字（canonical 名字的 nameHead）；ingredientRecord、设别名时搬营养（core/ingredients.js 的 aliasInto）都从它开始
+ * @param {State} state @param {string} name @param {number} now @returns {Record<string, any>}
+ */
+export function foodBase(state, name, now) {
+  const id = foodId(name), prev = liveFood(state, id);
+  const dead = prev ? null : own(isObj(state.data.foods) ? state.data.foods : {}, id);
+  const born = dead && Number(dead.createdAt) >= 0 ? Number(dead.createdAt) : now;
+  /** @type {Record<string, any>} */
+  const rec = prev && prev.kind === 'ingredient' ? structuredClone(prev)
+    : prev ? { ...structuredClone(prev), kind: 'ingredient', perUnit: '100g', per: normalizeNutrition(null), grams: {}, ref: null, serving: '', estimated: false }
+    : { id, name, kind: 'ingredient', per: normalizeNutrition(null), perUnit: '100g', grams: {}, ref: null, uses: 0, lastAt: 0, createdAt: born };
+  rec.name = name;
+  if (!isObj(rec.grams)) rec.grams = {};
+  return rec;
 }
 
 /**

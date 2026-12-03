@@ -8,7 +8,9 @@
 //   单位、uses、写法照旧按写的整个名字。查一样设置一律「canonical 那一条设了的 → 写的这个名字自己那一条设了的（以前按整个名字记的，不迁移）→ 自动的」
 //   （categoryChoice、storeChoice、isStaple），写一律写到 canonical 那一条。「设置 → 食材」一行说的是这一样所有的写法：canonical 那一条 →
 //   别的写法上以前记的（ingredientMems，改得晚的在前；categoryFrom / storeFrom 对一组记录查），面板上写的才是食谱、清单实际用的。
-//   第 21 步的别名走 canonicalKey / canonicalName，现在就是食材的键、写的名字。
+//   第 21 步的别名：别名那一条（它的食材的键）上 aliasOf = 是哪一样的别名（写的名字）、aliasAt = 设上 / 拿掉的时间；canonicalKey / canonicalName 走别名到头
+//   （最多 ALIAS_HOPS 步，两台设备弄出的循环按循环里最小的键，只看数据、不写数据去修），所以「莲藕」的分类、常备品、商店、次数都是「藕」那一条的。
+//   单位先看写的名字自己那一条，没有再看 canonical 那一条的。
 //   kind：加进过食材清单的一直是 grocery（recordUse 不往回改：「设置 → 食材」靠它认哪些是食材）。联想只列加进过清单的（uses > 0）。
 //   忘掉（core/ingredients.js 的 forgetIngredient）是软删除这一条；以后再记还是这一条，用删掉那条的 createdAt（change）。
 // 写法和 items.js 一样：直接改传进来的 state（在 ctx.mutate 里调用），记录经过 writeRecord 盖时间。
@@ -38,27 +40,62 @@ export function memoryOf(state, name) {
  * @param {unknown} name
  */
 export const ingredientKey = (name) => normName(nameHead(name));
-/** 这一样食材的设置记在哪个键上：第 20 步就是食材的键（第 21 步多走别名） @param {State} state @param {unknown} name */
-export const canonicalKey = (state, name) => ingredientKey(name);
+/** 别名最多走几步：面板上设的一律写到头（正常只有 1 步），只防数据里的长链 */
+export const ALIAS_HOPS = 8;
+/** 这个键的记录（没删除的；键已经是 normName 过的，不用再整理一遍） @param {State} state @param {string} key @returns {Memory | null} */
+const keyMem = (state, key) => { const m = key ? own(mems(state), 'm_' + hash64(key)) : null; return m && !m.deleted ? m : null; };
 /**
- * 显示用、加到清单用的名字：没走别名的就是写的名字（第 20 步都是）。括号里的不去掉：「猪肉（五花）」可能就是要买什么
+ * 从写的名字走别名（第 21 步）：食材的键那一条（没删除）有 aliasOf 就走到 ingredientKey(aliasOf)，一直走到没有 aliasOf 的键。
+ * 最多 ALIAS_HOPS 步（超过了停在最后一步）；走回走过的键是循环（两台设备各自设了「藕 → 莲藕」「莲藕 → 藕」），canonical 是循环里最小的键：
+ * 只看数据，每台设备算的一样，从循环里哪一个开始都一样。返回 { key：canonical 的键, path：走过的键（第一个是写的名字自己的键）, text：最后一个 aliasOf 的字 }
  * @param {State} state @param {unknown} name
  */
-export const canonicalName = (state, name) => str(name).trim();
+export function aliasWalk(state, name) {
+  const k0 = ingredientKey(name);
+  /** @type {string[]} */
+  const path = k0 ? [k0] : [];
+  let key = k0, text = '';
+  for (let i = 0; key && i < ALIAS_HOPS; i++) {
+    const m = keyMem(state, key);
+    const to = m && typeof m.aliasOf === 'string' ? ingredientKey(m.aliasOf) : '';
+    if (!to || to === key) break;
+    const at = path.indexOf(to);
+    if (at >= 0) return { key: path.slice(at).reduce((a, b) => (b < a ? b : a)), path, text: '' };
+    path.push(to); text = /** @type {string} */ (m && m.aliasOf); key = to;
+  }
+  return { key, path, text };
+}
+/** 这一样食材的设置记在哪个键上：食材的键，走别名到头（aliasWalk）。名字空的 → '' @param {State} state @param {unknown} name */
+export const canonicalKey = (state, name) => aliasWalk(state, name).key;
+/** 写的这个名字是别的一样的别名（走了别名，canonical 不是它自己的键） @param {State} state @param {unknown} name */
+export const isAliasName = (state, name) => { const w = aliasWalk(state, name); return !!w.key && w.key !== w.path[0]; };
+/**
+ * 显示用、加到清单用的名字：没走别名的就是写的名字（括号里的不去掉：「猪肉（五花）」可能就是要买什么）；
+ * 走了的是 canonical 那条记录的 name（没有那条用最后一个 aliasOf 的字：用户写的，不转简繁）
+ * @param {State} state @param {unknown} name
+ */
+export function canonicalName(state, name) {
+  const w = aliasWalk(state, name);
+  if (!w.key || w.key === w.path[0]) return str(name).trim();
+  const m = keyMem(state, w.key);
+  return (m && str(m.name).trim()) || str(w.text).trim() || w.key;
+}
 /**
  * 自动认（对照表、食谱的组）时依次试哪几个名字：canonical 的名字 → 写的名字 → 写的名字逗号、括号前面那段（「藕（切片）」：一个字的「藕」只认整个名字）。
- * 一样的只试一次
+ * 是别名的（第 21 步）只试 canonical 的名字：按自己的写法再认一次的话，「高笋」（「茭白」的别名，两样都没选分类）在食谱里按「笋」排进蔬果，
+ * 「茭白」却在「其他」，面板上「食谱里现在自动排在「其他」」对别名的那几道就说错了——别名用的是那一样的分类，自动的也一样。一样的只试一次
  * @param {State} state @param {unknown} name @returns {string[]}
  */
 export function autoNames(state, name) {
   const out = [], seen = new Set();
-  for (const n of [canonicalName(state, name), str(name).trim(), nameHead(name)]) { const k = normName(n); if (k && !seen.has(k)) { seen.add(k); out.push(n); } }
+  const tries = isAliasName(state, name) ? [canonicalName(state, name)] : [canonicalName(state, name), str(name).trim(), nameHead(name)];
+  for (const n of tries) { const k = normName(n); if (k && !seen.has(k)) { seen.add(k); out.push(n); } }
   return out;
 }
 /** canonical 那一条记录上的 name（新建时用）：canonical 名字的 nameHead（「鱼豆腐（切块）」记在「鱼豆腐」上） @param {State} state @param {unknown} name */
-const headName = (state, name) => nameHead(canonicalName(state, name));
+export const headName = (state, name) => nameHead(canonicalName(state, name));
 /** canonical 那一条（没删除的）；没有 → null @param {State} state @param {unknown} name */
-export const ingredientMemory = (state, name) => memoryOf(state, canonicalKey(state, name));
+export const ingredientMemory = (state, name) => keyMem(state, canonicalKey(state, name));
 
 /**
  * 查一样设置从哪几条读，按先后：canonical 那一条、写的这个名字自己那一条（以前按整个名字记的「鸡蛋（散养）」，不迁移，只当后备）；同一条只算一次
@@ -162,20 +199,47 @@ export const purchasedStore = (state, name) => countedFrom(state, settingMems(st
  * 从空的开始，但用删掉那条的 createdAt——从头建的话 createdAt 不一样，合并会把另一台设备上还没忘掉的那条的设置补回来（和 foods 的 ingredientRecord 一样）
  * @param {State} state @param {string} name @param {ListKind | null} kind @param {(m: Record<string, any>) => void} fn @param {number} now
  */
-function change(state, name, kind, fn, now) {
+function change(state, name, kind, fn, now, id = memoryId(name)) {
   if (!normName(name)) return null;
-  const id = memoryId(name), prev = own(mems(state), id);
+  const prev = own(mems(state), id);
   const born = prev && Number(prev.createdAt) >= 0 ? Number(prev.createdAt) : now;
+  // 第 21 步：别名的时间也留着（不留 aliasOf：忘掉的就是没有别名了）——从空的开始的话 aliasAt 是 0，另一台设备上还留着的旧的设上（aliasAt 更早）合并时就又赢了
   const m = prev && !prev.deleted ? structuredClone(prev)
-    : { id, name, kind: kind || 'grocery', categoryId: null, unit: '', qty: null, stores: {}, uses: 0, lastAt: 0, createdAt: born };
+    : { id, name, kind: kind || 'grocery', categoryId: null, unit: '', qty: null, stores: {}, uses: 0, lastAt: 0, createdAt: born,
+      ...(prev && Number(prev.aliasAt) >= 0 ? { aliasAt: Number(prev.aliasAt) } : {}) };
   fn(m);
   return /** @type {Memory} */ (writeRecord(state, 'memory', m, now));
+}
+/**
+ * 这次写入的别名时间：和 writeRecord 盖的 updatedAt 一样（比这条上一版至少新 1 毫秒）——别的设备时钟快、留下的 aliasAt 比现在大时，
+ * 这次拿掉 / 设上照样比它新（aliasAt 不会比 updatedAt 大，合并时也一样：见 store.js 的 aliasSide）
+ * @param {State} state @param {string} id @param {number} now
+ */
+export const aliasStamp = (state, id, now) => { const p = own(mems(state), id); return Math.max(now, ((p && p.updatedAt) || 0) + 1); };
+/**
+ * 写这一样食材 canonical 的那一条（分类、常备品、指定的商店、买过的次数……）：按 canonical 的键（走过别名）、新建时名字是 canonical 名字的 nameHead。
+ * canonical 那一条自己却有 aliasOf 的（两台设备弄出的循环里最小的那个、长链的第 ALIAS_HOPS 步）：顺手去掉它的 aliasOf，循环就断了
+ * @param {State} state @param {unknown} name @param {ListKind | null} kind @param {(m: Record<string, any>) => void} fn @param {number} now
+ */
+function changeCanonical(state, name, kind, fn, now) {
+  const key = canonicalKey(state, name);
+  if (!key) return null;
+  const id = 'm_' + hash64(key);
+  return change(state, headName(state, name), kind, m => {
+    fn(m);
+    if (typeof m.aliasOf === 'string') { delete m.aliasOf; m.aliasAt = aliasStamp(state, id, now); }
+  }, now, id);
 }
 /**
  * 改这一样食材 canonical 的那一条（「设置 → 食材」）：没有就新建（kind 'grocery'、uses 0：只是记住了设置，不算买过）。值没变不盖新时间
  * @param {State} state @param {unknown} name @param {(m: Record<string, any>) => void} fn @param {number} [now]
  */
-export const changeIngredient = (state, name, fn, now = Date.now()) => change(state, headName(state, name), 'grocery', fn, now);
+export const changeIngredient = (state, name, fn, now = Date.now()) => changeCanonical(state, name, 'grocery', fn, now);
+/**
+ * 改一个键的那一条（别名那一条：第 21 步 aliasInto / unalias；不走别名）：没有就新建（kind 'grocery'、uses 0）
+ * @param {State} state @param {string} name 那一条的名字（新建时用） @param {(m: Record<string, any>) => void} fn @param {number} [now]
+ */
+export const changeKey = (state, name, fn, now = Date.now()) => change(state, nameHead(name), 'grocery', fn, now, memoryId(ingredientKey(name)));
 /** 直接改一条已有的记录（别的写法那几条：键不一定是现在的名字算出来的） @param {State} state @param {Memory} m @param {(m: Record<string, any>) => void} fn @param {number} now */
 export function patchMemory(state, m, fn, now) {
   const x = structuredClone(m);
@@ -200,7 +264,7 @@ export function recordUse(state, name, kind, now = Date.now()) {
  */
 export function recordPurchase(state, name, storeId, kind, now = Date.now()) {
   if (!storeId) return null;
-  return change(state, headName(state, name), kind, m => { const cur = own(m.stores, storeId); m.stores[storeId] = { ...(cur || {}), n: ((cur && cur.n) || 0) + 1, at: now }; }, now);
+  return changeCanonical(state, name, kind, m => { const cur = own(m.stores, storeId); m.stores[storeId] = { ...(cur || {}), n: ((cur && cur.n) || 0) + 1, at: now }; }, now);
 }
 
 /**
@@ -224,7 +288,7 @@ export function unrecordPurchase(state, name, storeId, now = Date.now()) {
  */
 export function recordPrefs(state, name, kind, prefs, now = Date.now()) {
   let out = null;
-  if ('categoryId' in prefs) out = change(state, headName(state, name), kind, m => { m.categoryId = prefs.categoryId || null; m.categorySet = true; }, now);
+  if ('categoryId' in prefs) out = changeCanonical(state, name, kind, m => { m.categoryId = prefs.categoryId || null; m.categorySet = true; }, now);
   if ('unit' in prefs) out = change(state, name, kind, m => { m.unit = str(prefs.unit).trim(); }, now);
   return out;
 }
@@ -242,7 +306,7 @@ export const isStaple = (state, name) => settingMems(state, name).some(m => m.st
 export function setStaple(state, name, on, now = Date.now()) {
   const nm = str(name).trim();
   if (!normName(nm)) return null;
-  if (on) return isStaple(state, nm) ? ingredientMemory(state, nm) : change(state, headName(state, nm), 'grocery', m => { m.staple = true; }, now);
+  if (on) return isStaple(state, nm) ? ingredientMemory(state, nm) : changeCanonical(state, nm, 'grocery', m => { m.staple = true; }, now);
   for (const m of new Set([...settingMems(state, nm), ...variantMems(state, nm)])) if (m.staple === true) patchMemory(state, m, x => { delete x.staple; }, now);
   return ingredientMemory(state, nm);
 }

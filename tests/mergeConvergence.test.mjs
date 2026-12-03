@@ -5,8 +5,8 @@ import { rememberFood, foodId } from '../src/core/foods.js';
 import { findFood } from '../src/core/nutrition.js';
 import { saveIngredientFood, clearIngredientFood, clearIngredientNutrition, resolveIngredient, estimateRecipe } from '../src/core/estimate.js';
 import { saveRecipe, addTag, deleteTag, setTagHidden } from '../src/core/recipes.js';
-import { setIngredientCategory, setIngredientStore, forgetIngredient, ingredientRow } from '../src/core/ingredients.js';
-import { setStaple, recordUse, recordPurchase } from '../src/core/memory.js';
+import { setIngredientCategory, setIngredientStore, forgetIngredient, ingredientRow, aliasInto, unalias } from '../src/core/ingredients.js';
+import { setStaple, recordUse, recordPurchase, canonicalKey, canonicalName, memoryOf } from '../src/core/memory.js';
 
 // 合并规则的整体性质（见 docs/DATA_MODEL.md「合并」）：items、memory、foods 各自从头建的同一条要补字段，这让合并不满足结合律，
 // 所以这里不查结合律，查真正要紧的：顺序无关、重复合并不变，以及三台设备经过同一个仓库轮流同步时会收敛、不来回上传、不丢补过来的字段。
@@ -686,6 +686,92 @@ test('合并 foods：只把营养用回自动认的和同步穿插着来，先�
       const mine = lotusLook(devs[i]);
       cloud = devs[i] = merged(devs[i], cloud);
       if (pulled) assert.equal(lotusLook(cloud), mine, `第 ${k} 组第 ${step} 步：刚做的被合并改了`);
+    }
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 3; i++) cloud = devs[i] = merged(devs[i], cloud);
+    for (const d of devs) assert.equal(canon(d), canon(cloud), `第 ${k} 组：没有收敛`);
+  }
+});
+
+// ---------- 别名（第 21 步：设上 / 拿掉、两台设备弄出的循环，混着加进清单、改分类、标常备品、指定商店、填营养、忘掉）----------
+// 别名不跟着整条，跟着 aliasAt 大的那份（store.js 的 withAlias）：顺序无关、重复合并不变、会收敛，收敛以后每台设备算出的 canonical 一样；
+// 各台设备随机朝不同的方向设（一台「莲藕 → 藕」、一台「藕 → 莲藕」）就是两台设备的循环
+const LOTUS_NAMES = ['藕', '莲藕', '藕片', '莲藕（切片）', '片藕'];
+function aliasOp(rnd) {
+  const pickOf = a => a[Math.floor(rnd() * a.length)];
+  return (s, at) => {
+    const x = rnd(), name = pickOf(LOTUS_NAMES);
+    if (x < 0.3) { const into = pickOf(LOTUS_NAMES); aliasInto(s, name, into, at); }
+    else if (x < 0.45) unalias(s, name, at);
+    else if (x < 0.55) recordUse(s, name, 'grocery', at);
+    else if (x < 0.62) recordPurchase(s, name, pickOf(['s_costco', 's_hmart']), 'grocery', at);
+    else if (x < 0.72) setIngredientCategory(s, name, pickOf(['c_produce', 'c_frozen', null, 'auto']), at);
+    else if (x < 0.78) setStaple(s, name, rnd() < 0.5, at);
+    else if (x < 0.84) setIngredientStore(s, name, pickOf(['s_hmart', null]), at);
+    else if (x < 0.92) saveIngredientFood(s, name, pickOf([{ per: { kcal: pickOf(['70', '80']) } }, { grams: pickOf(['150', '']), unit: '节' }]), at);
+    else forgetIngredient(s, name, at);
+  };
+}
+function aliasMaker(rnd) {
+  const op = aliasOp(rnd);
+  return (created = [1000, 2000, 3000][Math.floor(rnd() * 3)]) => {
+    const s = ensureSeeds(blankState());
+    let at = created;
+    for (let i = 0, n = 1 + Math.floor(rnd() * 5); i < n; i++) { at += 100 * (1 + Math.floor(rnd() * 20)); op(s, at); }
+    return ensureSeeds(normalizeState(s));
+  };
+}
+/** 每个写法走到哪、「藕」那一行的分类、常备品、商店、营养 */
+const aliasLook = (s) => canon([LOTUS_NAMES.map(n => [canonicalKey(s, n), canonicalName(s, n)]),
+  LOTUS_NAMES.map(n => { const r = ingredientRow(s, n); return [r.key, r.category, r.staple, r.store, r.nutrition, r.aliases]; })]);
+
+test('合并别名（第 21 步）：顺序无关、重复合并结果不变（随机设上 / 拿掉，有两台设备的循环、忘掉、营养）', () => {
+  const make = aliasMaker(prng(89));
+  let loops = 0;
+  for (let k = 0; k < 500; k++) {
+    const a = make(), b = make();
+    const ab = merged(a, b);
+    assert.equal(canon(ab), canon(merged(b, a)), `第 ${k} 组：merge(a,b) ≠ merge(b,a)`);
+    assert.equal(canon(merged(ab, a)), canon(ab), `第 ${k} 组：再合并 a 变了`);
+    assert.equal(canon(merged(ab, b)), canon(ab), `第 ${k} 组：再合并 b 变了`);
+    assert.equal(canon(merged(ab, ab)), canon(ab), `第 ${k} 组：和自己合并变了`);
+    // 循环：有一样的 canonical 自己还有 aliasOf（循环里最小的那个）
+    if (LOTUS_NAMES.some(n => { const m = memoryOf(ab, canonicalKey(ab, n)); return m && m.aliasOf; })) loops++;
+  }
+  assert.ok(loops > 5, `随机数据里要有两台设备弄出的循环（只有 ${loops} 组）`);
+});
+
+test('合并别名（第 21 步）：三台设备轮流同步会收敛，最多上传 6 次，收敛以后每台设备算出的 canonical、「藕」那一行一样', () => {
+  const rnd = prng(97), make = aliasMaker(rnd);
+  for (let k = 0; k < 300; k++) {
+    const devs = (k % 2 === 0 ? [1000, 2000, 3000] : [undefined, undefined, undefined]).map(c => make(c));
+    let remote = null, pushes = 0, quiet = 0, rounds = 0, last = 0;
+    while (quiet < 3 && rounds < 300) {
+      rounds++;
+      const i = quiet > 0 ? (last + 1) % 3 : Math.floor(rnd() * 3);
+      last = i;
+      const next = remote ? merged(devs[i], remote) : devs[i];
+      devs[i] = next;
+      if (!remote || canon(next) !== canon(remote)) { remote = next; pushes++; quiet = 0; } else quiet++;
+    }
+    assert.ok(rounds < 300 && pushes <= 6, `第 ${k} 组：没有收敛或上传了 ${pushes} 次`);
+    for (const d of devs) { assert.equal(canon(d), canon(remote), `第 ${k} 组：设备和云端不一样`); assert.equal(aliasLook(d), aliasLook(remote), `第 ${k} 组`); }
+  }
+});
+
+test('合并别名（第 21 步）：操作和同步穿插着来，先拉过再改的推上去以后和本机的一样（刚设的、刚拿掉的别名不被旧的盖掉），最后收敛', () => {
+  const rnd = prng(101), op = aliasOp(rnd);
+  for (let k = 0; k < 200; k++) {
+    const devs = [0, 1, 2].map(() => ensureSeeds(blankState()));
+    let cloud = ensureSeeds(blankState()), at = 1000;
+    for (let step = 0; step < 14; step++) {
+      const i = Math.floor(rnd() * 3);
+      const pulled = rnd() < 0.6;
+      if (pulled) devs[i] = merged(devs[i], cloud);
+      at += 100;
+      op(devs[i], at);
+      const mine = aliasLook(devs[i]);
+      cloud = devs[i] = merged(devs[i], cloud);
+      if (pulled) assert.equal(aliasLook(cloud), mine, `第 ${k} 组第 ${step} 步：刚做的被合并改了`);
     }
     for (let r = 0; r < 2; r++) for (let i = 0; i < 3; i++) cloud = devs[i] = merged(devs[i], cloud);
     for (const d of devs) assert.equal(canon(d), canon(cloud), `第 ${k} 组：没有收敛`);

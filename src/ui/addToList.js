@@ -3,6 +3,7 @@
 //   食谱没写人数就不能换算，只说一句；写的不对标在下面、不让加，免得按一个看不见的人数加）、每样食材一个勾（常备品、可选的、这道菜已经加过的默认不勾），
 //   清单上已经有的写出来「清单上已有 2 个」，这道菜加过的写「这道菜已经加过 600 g」（再打开面板多半是来看的，一下点确认就翻倍了）；
 //   每行能标 / 取消「常备品」（按名字记，以后所有食谱都认；标上就顺手取消勾，取消就勾回来；同名的几行一起）。
+//   第 21 步：别名加到它是别名的那一样上（「莲藕」→ 清单上的「藕」），那一行写着「清单上叫「藕」」。
 // 确认 = 一次 ctx.mutate（addRecipeToList：先记常备品，再按 items.js 的 addNeeds 加，来源 'a:<随机>'：每加一次是新的一份），能撤销。
 // 换人数、换清单只就地改每行的用量和「已有」，勾和常备品照留（按 key / 名字记着）。面板不在页面里：数据变了页面重画不会打断它。
 import { h, icon } from './dom.js';
@@ -10,7 +11,7 @@ import { t } from '../i18n.js';
 import { field, showErr } from './form.js';
 import { liveRecipe, recipeName, recipeLines, addRecipeToList, groceryLists, defaultTarget, SERVINGS_MAX } from '../core/recipes.js';
 import { qtyLabel, formatQty, readQty } from '../core/parse.js';
-import { listName, newId } from '../core/store.js';
+import { listName, newId, normName } from '../core/store.js';
 import { canonicalKey } from '../core/memory.js';
 
 /** addToListSheet(ctx, recipeId, { listId })：打开面板；食谱不在了 → null */
@@ -75,7 +76,9 @@ export function addToListSheet(ctx, recipeId, { listId = null } = {}) {
       h('label.atl-check', null, box,
         h('span.atl-text', null,
           h('span.atl-name', null, ln.name, ln.optional ? h('span.tag', null, t('rcp.optional')) : null),
-          h('span.atl-sub', null, qty, ln.note ? h('span.atl-note', null, ln.note) : null, have))),
+          // 第 21 步：别名加到它是别名的那一样上（「莲藕」→「藕」），先说清单上叫什么，再说那一样上已经有多少
+          h('span.atl-sub', null, qty, ln.note ? h('span.atl-note', null, ln.note) : null,
+            normName(ln.listName) !== normName(ln.name) ? h('span.atl-have.atl-as', null, t('plan.onListAs', { name: ln.listName })) : null, have))),
       chip);
     rows.set(ln.key, { li, box, qty, have, chip });
     return li;

@@ -42,12 +42,13 @@ import { STRINGS as RECIPE_STRINGS } from '../strings/recipes.js';
 /** @typedef {Base & { sys: string | null, name: string, kind: ListKind | null, order: number }} Category 分类 */
 /**
  * @typedef {Base & { name: string, kind: ListKind, categoryId: string | null, categorySet?: true, unit: string, qty: number | null,
- *   stores: Record<string, { n: number, at: number }>, uses: number, lastAt: number, staple?: true, storeId?: string }} Memory
+ *   stores: Record<string, { n: number, at: number }>, uses: number, lastAt: number, staple?: true, storeId?: string, aliasOf?: string, aliasAt?: number }} Memory
  * 买过的东西（跨清单的习惯），每个 normName 一条，id = 'm_' + hash64(normName)。
  * categorySet：用户在编辑面板里选过分类（包括「未分类」）；没选过的记录上没有这个键。
  * staple：常备品（盐、油、生抽……，加食谱的食材时默认不勾）；不是的记录上没有这个键。
  * storeId：自己指定的常去的商店（第 20 步，「设置 → 食材」里选的）；没指定的记录上没有这个键。
  * 第 20 步起一样食材的分类、常备品、指定的商店、买过的次数记在它的食材的键（名字逗号、括号前面那段）那一条上，见 memory.js
+ * aliasOf / aliasAt：第 21 步，这一样是哪一样的别名（写的名字）、设上 / 拿掉的时间；没设过的记录上没有。合并时跟着 aliasAt 大的那份（mergeRecord）
  */
 /**
  * @typedef {{ key: string, name: string, qty: number | null, unit: string, note: string, optional: boolean }} Ingredient
@@ -267,6 +268,9 @@ export function normalizeMemory(rec, id = rec && rec.id) {
   if (r.categorySet !== true) delete r.categorySet;     // 只在选过时才有：没选过的记录不用每条都多一个 false
   if (r.staple !== true) delete r.staple;               // 常备品也一样：只有标过的才有
   if (typeof r.storeId !== 'string' || !safeKey(r.storeId)) delete r.storeId;   // 自己指定的商店（第 20 步）：指定了才有
+  // 别名（第 21 步）：aliasOf 是写的名字（不是字符串、整理后是空的、指着自己的 → 去掉）；aliasAt 设过、拿掉过才有
+  if (typeof r.aliasOf !== 'string' || !normName(r.aliasOf) || 'm_' + hash64(normName(r.aliasOf)) === r.id) delete r.aliasOf;
+  if (!(typeof r.aliasAt === 'number' && Number.isFinite(r.aliasAt) && r.aliasAt >= 0)) delete r.aliasAt;
   r.unit = str(r.unit);
   r.qty = numOrNull(r.qty);
   /** @type {Record<string, any>} */
@@ -638,8 +642,10 @@ function blend(c, w, o) {
     return out;
   }
   // memory。两条里有一条是删掉的（第 20 步「设置 → 食材」里忘掉的）：只取大的次数、最近一次，别的都不补，也不往删掉的那条上补——
-  // 删掉的是用户忘掉的设置，补进另一台设备从头建的那条，分类、常备品、常去的商店就又回来了（和 foods 一样）
-  if (w.deleted || o.deleted) return { ...w, uses: Math.max(w.uses || 0, o.uses || 0), lastAt: Math.max(w.lastAt || 0, o.lastAt || 0) };
+  // 删掉的是用户忘掉的设置，补进另一台设备从头建的那条，分类、常备品、常去的商店就又回来了（和 foods 一样）。
+  // 别名（第 21 步）照样跟着 aliasAt 大的那份（aliasSide）：合并出来的这一条以后和原来那两份走同一条的路（createdAt 取了早的），那条路上别名跟着 aliasAt，
+  // 这里不跟的话再合并一次结果会变
+  if (w.deleted || o.deleted) return withAlias({ ...w, uses: Math.max(w.uses || 0, o.uses || 0), lastAt: Math.max(w.lastAt || 0, o.lastAt || 0) }, w, o);
   const ws = isObj(w.stores) ? w.stores : {}, os = isObj(o.stores) ? o.stores : {};
   /** @type {Record<string, any>} */
   const stores = { ...ws };
@@ -656,6 +662,21 @@ function blend(c, w, o) {
   if (blank(w.storeId) && !blank(o.storeId)) out.storeId = o.storeId;
   if (blank(out.unit) && !blank(o.unit)) out.unit = o.unit;
   if (out.qty == null && o.qty != null) out.qty = o.qty;
+  return withAlias(out, w, o);
+}
+
+// ---------- memory 的别名（第 21 步）：aliasOf / aliasAt 不跟着整条，跟着 aliasAt 大的那份 ----------
+// 一台设备设了「莲藕 → 藕」，另一台还没同步、往清单上加了「莲藕」（uses + 1，整条更新）：整条取较新的话别名就悄悄没了
+// （和 items 的 statusAt 一个道理）。aliasAt 一样大的跟着较新那份（w：pick 选的，每台设备一样）
+/** 别名跟哪一份：aliasAt 大的；一样大是较新那份 @param {any} w 较新的 @param {any} o 另一份 */
+const aliasSide = (w, o) => (time(o.aliasAt) > time(w.aliasAt) ? o : w);
+/** out 的别名换成 aliasSide 那一份的（没设过的没有这两个键） @param {Record<string, any>} out @param {any} w @param {any} o */
+function withAlias(out, w, o) {
+  const from = aliasSide(w, o);
+  if (from === w) return out;
+  delete out.aliasOf; delete out.aliasAt;
+  if (typeof from.aliasOf === 'string') out.aliasOf = from.aliasOf;
+  if (from.aliasAt != null) out.aliasAt = from.aliasAt;
   return out;
 }
 
@@ -728,7 +749,7 @@ function boughtMeanwhile(w, o, fresh = false) {
 
 /**
  * 同一条记录的两份合并成一份（顺序无关）：一般是 pick（较新的一整条）；items、memory、foods 里各自从头建的两条（createdAt 不一样）补上空着的字段，
- * items 的同一条（createdAt 一样）里一台设备勾成已买、另一台不知道又改了的，购买算数（boughtMeanwhile），见上面
+ * items 的同一条（createdAt 一样）里一台设备勾成已买、另一台不知道又改了的，购买算数（boughtMeanwhile）；memory 的别名跟着 aliasAt 大的那份（withAlias），见上面
  * @param {string} c @param {any} a @param {any} b
  */
 export function mergeRecord(c, a, b) {
@@ -738,7 +759,7 @@ export function mergeRecord(c, a, b) {
   const wc = Number(w.createdAt), oc = Number(o.createdAt);
   if (!(wc >= 0) || !(oc >= 0)) return w;
   if (wc === oc) {
-    const out = c === 'items' ? boughtMeanwhile(w, o) : null;
+    const out = c === 'items' ? boughtMeanwhile(w, o) : c === 'memory' && aliasSide(w, o) !== w ? withAlias({ ...w }, w, o) : null;
     if (!out || canon(out) === canon(w)) return w;
     out.updatedAt = (w.updatedAt || 0) + 1;
     return out;
@@ -794,12 +815,15 @@ export function stamp(rec, prev, now = Date.now()) {
 }
 /**
  * 盖修改时间（stamp），items 的状态变了还记下 statusAt（和 updatedAt 一样）：合并时要分得出「改的时候知不知道别的设备勾成了已买」
- * （boughtMeanwhile）。写记录（writeRecord）、撤销（state.js）都走这里：撤销把状态改回去也是改状态，不能把旧的 statusAt 也搬回来
+ * （boughtMeanwhile）。写记录（writeRecord）、撤销（state.js）都走这里：撤销把状态改回去也是改状态，不能把旧的 statusAt 也搬回来。
+ * memory 的别名（aliasOf）变了也一样记下 aliasAt（第 21 步）：撤销「设别名」「拿掉」搬回来的是旧的 aliasAt，比本机存着的、云端的那份都早，
+ * 保存时一合并（persistence 的 mergeStates、下一次同步）跟着 aliasAt 大的，撤销掉的别名就又回来了
  * @param {string} collection @param {Record<string, any>} rec @param {any} prev @param {number} [now]
  */
 export function stampRecord(collection, rec, prev, now = Date.now()) {
   const out = stamp(rec, prev, now);
   if (collection === 'items' && prev && prev.status !== out.status) out.statusAt = out.updatedAt;
+  if (collection === 'memory' && prev && (prev.aliasOf ?? null) !== (out.aliasOf ?? null)) out.aliasAt = out.updatedAt;
   return out;
 }
 

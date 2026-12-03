@@ -17,7 +17,7 @@ import { searchTerms } from './search.js';
 import { collatorFor } from './group.js';
 import { catalogSys } from './catalog.js';
 import { liveList, addNeeds, totalLabel, needsOf, NEED_MAX } from './items.js';
-import { isStaple, setStaple, categoryChoice, canonicalKey, autoNames } from './memory.js';
+import { isStaple, setStaple, categoryChoice, canonicalKey, canonicalName, autoNames } from './memory.js';
 import { readNutrition, hasNutrition } from './foods.js';
 
 /** @typedef {import('./store.js').State} State */
@@ -268,17 +268,17 @@ export function searchRecipes(state, query, collator = collatorFor('zh-Hans'), {
 }
 
 /**
- * 用到这样食材的食谱（快速添加时联想「用到它的食谱」）：食谱里有一样的 normName 和它一样，或者包含它（它至少两个字：「肉」不联想「五花肉」）。
- * 没删除的，按名字排
+ * 用到这样食材的食谱（快速添加时联想「用到它的食谱」）：食谱里有一样的 normName 和它一样，或者包含它（它至少两个字：「肉」不联想「五花肉」），
+ * 或者是同一样食材（第 21 步：canonicalKey 一样——打「藕」也联想用「莲藕」「藕（切片）」的）。没删除的，按名字排
  * @param {State} state @param {unknown} name @param {Intl.Collator} [collator]
  * @returns {Recipe[]}
  */
 export function recipesUsing(state, name, collator = collatorFor('zh-Hans')) {
   const key = normName(name);
   if (!key) return [];
-  const long = [...key].length >= 2;
+  const long = [...key].length >= 2, ck = canonicalKey(state, name);
   return /** @type {Recipe[]} */ (live(state, 'recipes'))
-    .filter(r => r.ings.some(g => { const k = normName(g.name); return k === key || (long && k.includes(key)); }))
+    .filter(r => r.ings.some(g => { const k = normName(g.name); return k === key || (long && k.includes(key)) || (!!ck && canonicalKey(state, g.name) === ck); }))
     .sort(byRecipeName(collator));
 }
 
@@ -831,8 +831,9 @@ export function defaultTarget(state, prefer = null) {
 }
 
 /**
- * @typedef {Ingredient & { staple: boolean, have: Item | null, haveLabel: string, added: boolean, addedLabel: string, checked: boolean }} RecipeLine
- * staple：常备品；have：这张清单上已经有的（要买、以后再说）；haveLabel：它现在显示的数量（「1 个 + 200 g」，没写数量是 ''）；
+ * @typedef {Ingredient & { listName: string, staple: boolean, have: Item | null, haveLabel: string, added: boolean, addedLabel: string, checked: boolean }} RecipeLine
+ * listName：加到清单上叫什么（canonicalName，第 21 步：「莲藕」是「藕」的别名 → 「藕」；没有别名的照食谱里写的）；
+ * staple：常备品；have：这张清单上已经有的（要买、以后再说，按 listName 找）；haveLabel：它现在显示的数量（「1 个 + 200 g」，没写数量是 ''）；
  * added：have 上已经有这道食谱加过的那一份（needs 里 recipeId 是它）；addedLabel：这道食谱加过的一共多少（「600 g」）；
  * checked：默认勾不勾（常备品、可选的、这道菜已经加过的不勾）
  */
@@ -847,18 +848,19 @@ export function recipeLines(state, recipe, { servings = null, listId = null } = 
   const items = isObj(state.data.items) ? state.data.items : {};
   const list = listId ? liveList(state, listId) : null;
   return scaleIngredients({ ...recipe, ings: orderedIngredients(state, recipe) }, servings ?? recipe.servings).filter(g => g.name.trim()).map(g => {
-    const staple = isStaple(state, g.name);
-    const it = list ? own(items, itemId(state, list.id, g.name)) : null;
+    const staple = isStaple(state, g.name), listName = canonicalName(state, g.name);
+    const it = list ? own(items, itemId(state, list.id, listName)) : null;
     const have = it && !it.deleted && (it.status === 'need' || it.status === 'later') ? it : null;
     const mine = have ? needsOf(have).filter(([, n]) => n.recipeId === recipe.id) : [];
     const addedLabel = mine.length ? totalLabel({ qty: null, unit: '', needs: Object.fromEntries(mine) }) : '';
-    return { ...g, staple, have, haveLabel: have ? totalLabel(have) : '', added: mine.length > 0, addedLabel, checked: !staple && !g.optional && !mine.length };
+    return { ...g, listName, staple, have, haveLabel: have ? totalLabel(have) : '', added: mine.length > 0, addedLabel, checked: !staple && !g.optional && !mine.length };
   });
 }
 
 /**
  * 「加到清单」的确认：先记下这次标 / 取消的常备品（staples：名字 → 是不是），再把勾上的（keys）按人数换算后加进清单（addNeeds，
- * 来源 source 由页面给 'a:<随机>'：每加一次是新的一份，label 抄下食谱名字）。在一次 ctx.mutate 里，一起撤销。
+ * 来源 source 由页面给 'a:<随机>'：每加一次是新的一份，label 抄下食谱名字）。放在 listName 那一样上（第 21 步：「莲藕」「藕」两道菜 → 一行「藕」），
+ * 食谱里写的名字不一样时那一份记着它（addNeeds 的 ing → needs.name）。在一次 ctx.mutate 里，一起撤销。
  * 返回 addNeeds 的结果（{ added, updated, ids }）；清单不在 → null
  * @param {State} state @param {Recipe} recipe
  * @param {{ listId: string, servings?: number | null, keys: string[], staples?: Record<string, boolean>, source: string }} opts @param {number} [now]
@@ -867,7 +869,7 @@ export function addRecipeToList(state, recipe, { listId, servings = null, keys, 
   if (!liveList(state, listId)) return null;
   for (const [name, on] of Object.entries(staples)) setStaple(state, name, on, now);
   const pick = new Set(keys);
-  const lines = recipeLines(state, recipe, { servings, listId }).filter(l => pick.has(l.key)).map(l => ({ name: l.name, qty: l.qty, unit: l.unit }));
+  const lines = recipeLines(state, recipe, { servings, listId }).filter(l => pick.has(l.key)).map(l => ({ name: l.listName, qty: l.qty, unit: l.unit, ing: l.name }));
   if (!lines.length) return { added: 0, updated: 0, ids: [] };
   return addNeeds(state, listId, lines, source, { label: recipe.name.trim(), recipeId: recipe.id }, now);
 }

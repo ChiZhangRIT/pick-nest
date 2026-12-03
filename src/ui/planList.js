@@ -86,8 +86,8 @@ export function planListSheet(ctx, { from, to }) {
             ln.qty != null ? h('span.atl-qty', null, qtyLabel(ln.qty, ln.unit)) : null,
             h('span.pl-from', null, t('plan.forDishes', { names: dishes(ln.sources) })),
             hint ? h('span.atl-have', null, hint) : null,
-            // 这一样在清单上改过名（有机五花肉）：确认时就地换它上面的那一份，说一声是哪一样
-            ln.have && normName(ln.have.name) !== normName(ln.name) ? h('span.atl-have.pl-as', null, t('plan.onListAs', { name: ln.have.name })) : null))),
+            // 清单上叫别的（改过名的有机五花肉；第 21 步：别名「莲藕」放在「藕」上）：确认时加到 / 就地换的就是它，说一声是哪一样
+            normName(ln.listName) !== normName(ln.name) ? h('span.atl-have.pl-as', null, t('plan.onListAs', { name: ln.listName })) : null))),
       chip);
   }
   /** 换日子、换清单、标常备品以后重画下面的几行（焦点在哪一行的勾 / 常备品上，重画后放回去） */
@@ -109,7 +109,7 @@ export function planListSheet(ctx, { from, to }) {
   const picked = () => shown.lines.filter(isOn);
   /** 已经加过、这次去掉了勾的：确认时从清单上拿掉 */
   const dropped = () => shown.lines.filter(l => l.added && !isOn(l));
-  const countNames = (/** @type {{ name: string }[]} */ ls) => new Set(ls.map(l => normName(l.name))).size;
+  const countNames = (/** @type {{ listName: string }[]} */ ls) => new Set(ls.map(l => normName(l.listName))).size;
   /** 勾着的都是已经加过的：再生成一次是换成这次的用量（替换，不会多），按钮、提示条说「更新」，不说「加」（看着像又加了一遍） */
   const updating = () => { const p = picked(); return p.length > 0 && p.every(l => l.added); };
   function paintGo() {
