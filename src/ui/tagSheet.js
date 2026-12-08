@@ -1,4 +1,5 @@
 // 「管理标签」的面板（「食谱」页筛选下面）：菜系、风格两组，每组先列有食谱用着的标签（显示出来的名字、几道食谱用），
+//   标题旁「＋添加」创建独立选项；尚未用到的自定义标签也能改名、删除，保存在同步设置里。
 //   每个能「改名」（所有用到的食谱一起改；改成这一组里已有的就合成一个：core/recipes.js 的 checkTagRename / renameTag）、
 //   「删除」（所有食谱上去掉，食谱本身不删；是预设的还从选项里拿掉：deleteTag；先问一句、说清几道，焦点先给「取消」）；
 //   再列没有食谱用、没删的预设，只有「删除」（键改不了，没有改名；食谱上没有要去掉的，不问，提示条上能撤销）；
@@ -11,7 +12,7 @@
 import { h, icon } from './dom.js';
 import { t } from '../i18n.js';
 import { nameSheet } from './nameSheet.js';
-import { tagOverview, tagLabel, tagId, checkTagRename, renameTag, deleteTag, setTagHidden } from '../core/recipes.js';
+import { tagOverview, tagLabel, tagId, createTag, checkTagRename, renameTag, deleteTag, setTagHidden } from '../core/recipes.js';
 import { hash64, TAG_GROUPS } from '../core/store.js';
 import { collatorFor } from '../core/group.js';
 
@@ -35,7 +36,7 @@ export function tagSheet(ctx) {
     const ov = tagOverview(ctx.state, collatorFor(ctx.lang()), t);
     secs = {};
     body.replaceChildren(...TAG_GROUPS.map(g => {
-      const { used, unused, deleted } = ov[g];
+      const { used, custom, unused, deleted } = ov[g];
       // 「已删除的」都恢复完了那一块就没了；以后再删一个，又是收着的
       if (!deleted.length) showDeleted[g] = false;
       const name = (/** @type {string} */ tag) => tagLabel(g, tag, t);
@@ -43,7 +44,9 @@ export function tagSheet(ctx) {
       const near = (/** @type {{ tag: string }[]} */ list, /** @type {number} */ i, /** @type {string} */ kind) =>
         [list[i + 1], list[i - 1]].filter(Boolean).map(x => tagFid(kind, g, x.tag));
       const sec = h('section.tm-sec', { 'aria-label': t('rcp.tag.' + g) },
-        h('h3.group-h', null, t('rcp.tag.' + g)),
+        h('div.tm-heading', null, h('h3.group-h', null, t('rcp.tag.' + g)),
+          h('button.btn.small.tm-add', { type: 'button', dataset: { fid: 'tm-add-' + g }, 'aria-label': t('rcp.tagAddFor', { group: t('rcp.tag.' + g) }),
+            onclick: () => add(g) }, icon('plus'), t('rcp.tagAddGo'))),
         used.length
           ? h('ul.group.tm-list', null, used.map(({ tag, n, preset }, i) => h('li.group-row.tm-row', null,
             h('span.tm-text', null, h('span.tm-name', null, name(tag)), h('span.tm-n', null, t('rcp.tagUsedN', { n }))),
@@ -53,6 +56,15 @@ export function tagSheet(ctx) {
               h('button.btn.small.danger.tm-del', { type: 'button', 'aria-label': t('rcp.tagDeleteFor', { name: name(tag) }), dataset: { fid: tagFid('del', g, tag) },
                 onclick: () => removeUsed(g, tag, n, preset, near(used, i, 'ren')) }, t('common.delete'))))))
           : h('p.f-help.tm-none', null, t('rcp.tagNone')),
+        custom.length ? h('div.tm-custom', null,
+          h('h4.tm-sub', null, t('rcp.tagCustomUnused')),
+          h('ul.group.tm-list', null, custom.map(({ tag }, i) => h('li.group-row.tm-row', null,
+            h('span.tm-text', null, h('span.tm-name', null, name(tag))),
+            h('span.tm-acts', null,
+              h('button.btn.small.tm-ren', { type: 'button', dataset: { fid: tagFid('ren', g, tag) }, 'aria-label': t('rcp.tagRenameFor', { name: name(tag) }),
+                onclick: () => rename(g, tag) }, t('rcp.tagRename')),
+              h('button.btn.small.danger.tm-del', { type: 'button', dataset: { fid: tagFid('del', g, tag) }, 'aria-label': t('rcp.tagDeleteFor', { name: name(tag) }),
+                onclick: () => removeIdle(g, tag, near(custom, i, 'ren')) }, t('common.delete'))))))) : null,
         unused.length ? h('div.tm-unused', null,
           h('h4.tm-sub', null, t('rcp.tagUnused')),
           h('ul.group.tm-list', null, unused.map(({ tag }, i) => h('li.group-row.tm-row', null,
@@ -82,9 +94,20 @@ export function tagSheet(ctx) {
     const byFid = (/** @type {string | null} */ f) => (f ? body.querySelector(`[data-fid="${f}"]`) : null);
     let el = null;
     for (const f of want) if ((el = byFid(f))) break;
-    if (!el && want.length && g && secs[g]) el = secs[g].querySelector('button');
+    if (!el && want.length && g && secs[g]) el = secs[g].querySelector('.tm-ren') || secs[g].querySelector('.tm-del') || secs[g].querySelector('.tm-add');
     if (!el) el = byFid(was);
     if (el) el.focus({ preventScroll: true });
+  }
+
+  function add(g) {
+    nameSheet(ctx, { title: t('rcp.tagAddFor', { group: t('rcp.tag.' + g) }), label: t('rcp.tagName'), help: t('rcp.tagAddHelp'), focus: true,
+      submitLabel: t('rcp.tagAddGo'),
+      save: ({ name }) => {
+        const result = ctx.mutate(st => createTag(st, g, name, Date.now()), { undoLabel: t('rcp.tagAdded', { name: tagLabel(g, name, t) }) });
+        if (!result.ok) return { ok: false, errors: { name: result.error } };
+        setTimeout(() => refresh([tagFid('ren', g, result.value), tagFid('del', g, result.value)], g), 0);
+        return { ok: true };
+      } });
   }
 
   function rename(g, tag) {
@@ -110,7 +133,7 @@ export function tagSheet(ctx) {
     ctx.mutate(st => deleteTag(st, g, tag, Date.now()), { undoLabel: t('rcp.tagDeleted', { name }) });
     refresh([...near, deletedFid(g)], g);
   }
-  // 没有食谱用的预设：只是不再是选项，不问（提示条上撤销，「已删除的」里也能恢复）
+  // 没有食谱用的标签：只移除选项，不问；提示条能撤销，预设还可在「已删除的」里恢复。
   function removeIdle(g, tag, near) {
     ctx.mutate(st => deleteTag(st, g, tag, Date.now()), { undoLabel: t('rcp.tagDeleted', { name: tagLabel(g, tag, t) }) });
     refresh([...near, deletedFid(g)], g);

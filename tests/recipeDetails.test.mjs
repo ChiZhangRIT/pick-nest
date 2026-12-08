@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureSeeds, blankState, normalizeRecord, normalizeState, mergeStates, canon, deletedRecord, normalizeTags, itemId } from '../src/core/store.js';
 import { saveRecipe, searchRecipes, addTag, removeTag, hasTag, usedTags, tagChoices, matchesTags, recipeTags, RECIPE_TAG_PRESETS,
-  tagLabel, recipeTagLabels, presetTagKey, tagId, tagOverview, checkTagRename, renameTag, deleteTag, setTagHidden, isTagHidden, hiddenTagKey,
+  tagLabel, recipeTagLabels, presetTagKey, tagId, tagOverview, createTag, customTags, customTagKey, checkTagRename, renameTag, deleteTag, setTagHidden, isTagHidden, hiddenTagKey,
   ingredientGroup, sortIngredients, placeIngredients, orderedIngredients, ING_GROUPS, duplicateOf, mergeIngredient,
   ingredientNames, replacePreview, replaceIngredient, replaceDuplicates, liveRecipe } from '../src/core/recipes.js';
 import fs from 'node:fs';
@@ -14,6 +14,7 @@ import { setStaple, isStaple, memoryId } from '../src/core/memory.js';
 import * as state from '../src/core/state.js';
 import { STRINGS } from '../src/strings/recipes.js';
 import { STRINGS as ALL } from '../src/i18n.js';
+import { buildBackup, readBackup } from '../src/core/backup.js';
 
 const T0 = 1_700_000_000_000;
 let clock = T0;
@@ -193,6 +194,70 @@ function tagged() {
   return s;
 }
 const tagsOf = (s, id) => s.data.recipes[id].tags;
+
+test('管理标签可提前创建：保存后重载、备份恢复仍可选；不改任何食谱，未使用的不列入筛选；同名按简繁、大小写去重', () => {
+  const s = tagged(), recipes = canon(s.data.recipes);
+  assert.deepEqual(createTag(s, 'cuisine', '  '), { ok: false, error: 'rcp.err.tag' });
+  assert.deepEqual(createTag(s, 'nope', '测试'), { ok: false, error: 'rcp.err.tag' });
+  assert.deepEqual(createTag(s, 'cuisine', 'Cantonese'), { ok: false, error: 'rcp.err.tagExists' });
+  assert.deepEqual(createTag(s, 'cuisine', ' 雲南菜 ', now()), { ok: true, value: '雲南菜' });
+  assert.equal(canon(s.data.recipes), recipes);
+  assert.ok(tagChoices(s, 'cuisine').includes('雲南菜'));
+  assert.deepEqual(tagOverview(s).cuisine.custom, [{ tag: '雲南菜' }]);
+  assert.ok(!usedTags(s).cuisine.some(x => x.name === '雲南菜'));
+  const at = s.settingsAt[customTagKey('cuisine', '云南菜')];
+  assert.deepEqual(createTag(s, 'cuisine', '云南菜', now()), { ok: false, error: 'rcp.err.tagExists' });
+  assert.equal(s.settingsAt[customTagKey('cuisine', '云南菜')], at);
+  assert.ok(createTag(s, 'style', '雲南菜', now()).ok, '不同组允许同名');
+  for (const copy of [normalizeState(JSON.parse(JSON.stringify(s))), readBackup(buildBackup(s)).state]) {
+    assert.deepEqual(customTags(copy, 'cuisine'), ['雲南菜']);
+    assert.ok(tagChoices(copy, 'cuisine').includes('雲南菜'));
+  }
+  recipe(s, 'r_new', { name: '测试菜', tags: { cuisine: ['云南菜'] } });
+  assert.deepEqual(tagOverview(s).cuisine.custom, [], '用上以后只在用着的一组出现');
+  assert.equal(tagChoices(s, 'cuisine').filter(x => tagId('cuisine', x) === tagId('cuisine', '云南菜')).length, 1);
+});
+
+test('新建的独立标签可以改名、合并、删除和重新添加；已删除的预设可直接添加回来', () => {
+  const s = seeded();
+  createTag(s, 'style', '测试甲', now());
+  createTag(s, 'style', '测试乙', now());
+  assert.equal(renameTag(s, 'style', '测试甲', '测试丙', now()).ok, true);
+  assert.deepEqual(new Set(customTags(s, 'style')), new Set(['测试乙', '测试丙']));
+  const merged = renameTag(s, 'style', '测试丙', '测试乙', now());
+  assert.equal(merged.ok && merged.merge, true);
+  assert.deepEqual(customTags(s, 'style'), ['测试乙']);
+  recipe(s, 'r_use', { name: '测试菜', tags: { style: ['测试乙'] } });
+  assert.equal(deleteTag(s, 'style', '测试乙', now()), 1);
+  assert.deepEqual(tagsOf(s, 'r_use').style, []);
+  assert.ok(!tagChoices(s, 'style').includes('测试乙'));
+  assert.equal(s.settings[customTagKey('style', '测试乙')], null);
+  assert.ok(createTag(s, 'style', '测试乙', now()).ok);
+  assert.deepEqual(tagsOf(s, 'r_use').style, [], '重新添加不加回食谱');
+  setTagHidden(s, 'cuisine', '#mexican', true, now());
+  assert.deepEqual(createTag(s, 'cuisine', 'Mexican', now()), { ok: true, value: '#mexican' });
+  assert.equal(isTagHidden(s, 'cuisine', '#mexican'), false);
+  assert.deepEqual(customTags(s, 'cuisine'), []);
+  createTag(s, 'cuisine', '测试菜系', now());
+  setTagHidden(s, 'cuisine', '#mexican', true, now());
+  assert.ok(renameTag(s, 'cuisine', '测试菜系', 'Mexican', now()).ok);
+  assert.ok(tagChoices(s, 'cuisine').includes('#mexican'), '未使用的自定义标签改成已删预设时恢复该选项');
+  assert.deepEqual(customTags(s, 'cuisine'), []);
+});
+
+test('自定义标签按标签同步：两台各加一个都保留；同名并成一个；删除标记不被旧数据复活', () => {
+  const a = seeded(), b = seeded();
+  createTag(a, 'cuisine', '云南菜', now());
+  createTag(b, 'cuisine', '西北菜', now());
+  createTag(b, 'cuisine', '雲南菜', now());
+  const ab = mergeStates(a, b), ba = mergeStates(b, a);
+  assert.equal(canon(ab), canon(ba));
+  assert.deepEqual(new Set(customTags(ab, 'cuisine')), new Set(['雲南菜', '西北菜']));
+  const stale = structuredClone(ab);
+  deleteTag(ab, 'cuisine', '云南菜', now());
+  assert.deepEqual(customTags(mergeStates(ab, stale), 'cuisine'), ['西北菜']);
+  assert.deepEqual(customTags(mergeStates(stale, ab), 'cuisine'), ['西北菜']);
+});
 
 test('管理标签列什么：每组用着的（几道，没删除的）、没食谱用也没删的预设、删掉的预设（「已删除的」）；删掉的预设又有食谱用了列在用着的里', () => {
   const s = tagged();

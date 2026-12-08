@@ -8,7 +8,7 @@ import * as editView from '../src/views/recipeEdit.js';
 import * as listView from '../src/views/list.js';
 import * as state from '../src/core/state.js';
 import { deletedRecord, itemId, normalizeRecord, hash64, normName, canon } from '../src/core/store.js';
-import { saveRecipe, addRecipeToList, liveRecipe, tagId, isTagHidden } from '../src/core/recipes.js';
+import { saveRecipe, addRecipeToList, liveRecipe, tagId, isTagHidden, tagChoices, customTags } from '../src/core/recipes.js';
 import { addFromInput, totalLabel } from '../src/core/items.js';
 import { setStaple, isStaple } from '../src/core/memory.js';
 import { itemSheet } from '../src/ui/itemEditor.js';
@@ -854,6 +854,75 @@ function seedManaged(s) {
 const tmRows = (sh, g) => allCls(find(sh.el, el => el.tag === 'section' && el.attrs['aria-label'] === t('rcp.tag.' + g)), 'tm-row')
   .map(r => [byCls(r, 'tm-name').textContent, (byCls(r, 'tm-n') || { textContent: '' }).textContent]);
 const tmBtn = (sh, kind, g, tag) => fid(sh.el, `tm-${kind}-${g}-${hash64(tagId(g, tag))}`);
+
+test('管理标签：没有食谱也能打开，每组有添加；校验、取消、保存、重开、撤销，新增的可以在编辑食谱里选用', async () => {
+  const env = setup();
+  try {
+    const main = env.mount(recipesView, { name: 'recipes' });
+    assert.equal(byCls(main, 'rcp-ftools').hidden, false);
+    fid(main, 'rcp-tagmgr').click();
+    let sh = env.sheet();
+    assert.equal(fid(sh.el, 'tm-add-cuisine').attrs['aria-label'], '添加菜系标签');
+    assert.equal(fid(sh.el, 'tm-add-style').attrs['aria-label'], '添加风格标签');
+    fid(sh.el, 'tm-add-cuisine').click();
+    let ns = env.sheet();
+    assert.equal(ns.title, '添加菜系标签');
+    const input = find(ns.el, el => el.tag === 'input');
+    btn(ns.el, '添加').click();
+    assert.deepEqual([ns.open, byCls(ns.el, 'f-err').textContent], [true, t('rcp.err.tag')]);
+    input.value = '川菜'; btn(ns.el, '添加').click();
+    assert.equal(byCls(ns.el, 'f-err').textContent, '这一组里已经有这个标签');
+    input.value = ' 云南菜 '; key(input, 'Enter');
+    await settle();
+    assert.equal(ns.open, false);
+    assert.deepEqual(customTags(S(), 'cuisine'), ['云南菜']);
+    assert.equal(Object.keys(S().data.recipes).length, 0);
+    assert.ok(tmBtn(sh, 'ren', 'cuisine', '云南菜'));
+    assert.equal(document.activeElement, tmBtn(sh, 'ren', 'cuisine', '云南菜'));
+    state.undo(); await settle();
+    assert.deepEqual(customTags(S(), 'cuisine'), [], '添加也能撤销');
+    assert.equal(tmBtn(sh, 'ren', 'cuisine', '云南菜'), null);
+    fid(sh.el, 'tm-add-cuisine').click(); ns = env.sheet();
+    find(ns.el, el => el.tag === 'input').value = '云南菜'; btn(ns.el, '添加').click(); await settle();
+    sh.close(); fid(env.main, 'rcp-tagmgr').click(); sh = env.sheet();
+    assert.ok(tmBtn(sh, 'del', 'cuisine', '云南菜'), '重开后仍在');
+    fid(sh.el, 'tm-add-style').click(); ns = env.sheet();
+    find(ns.el, el => el.tag === 'input').value = '测试风格';
+    btn(ns.el, '取消').click();
+    assert.deepEqual(customTags(S(), 'style'), []);
+    tmBtn(sh, 'ren', 'cuisine', '云南菜').click(); ns = env.sheet();
+    find(ns.el, el => el.tag === 'input').value = '滇菜'; btn(ns.el, '保存').click();
+    await settle();
+    assert.ok(tmBtn(sh, 'ren', 'cuisine', '滇菜'));
+    tmBtn(sh, 'del', 'cuisine', '滇菜').click(); await settle();
+    assert.ok(!tagChoices(S(), 'cuisine').includes('滇菜'));
+    state.undo(); await settle();
+    assert.ok(tmBtn(sh, 'ren', 'cuisine', '滇菜'));
+    sh.close();
+    const edit = env.mount(editView, { name: 'recipeEdit', sub: 'new' });
+    const option = fid(edit, `re-tag-cuisine-${hash64(tagId('cuisine', '滇菜'))}`);
+    assert.equal(option.textContent, '滇菜');
+    assert.equal(option.attrs['aria-pressed'], 'false');
+    option.click(); assert.equal(option.attrs['aria-pressed'], 'true');
+  } finally { env.done(); }
+});
+
+test('管理标签添加入口三种语言：两组能分别添加，保存的自定义文字保持原样', async () => {
+  for (const lang of ['zh-Hans', 'zh-Hant-TW', 'en']) {
+    const env = setup({ lang });
+    try {
+      const main = env.mount(recipesView, { name: 'recipes' });
+      fid(main, 'rcp-tagmgr').click(); const sh = env.sheet();
+      fid(sh.el, 'tm-add-style').click(); const ns = env.sheet();
+      assert.equal(ns.title, t('rcp.tagAddFor', { group: t('rcp.tag.style') }));
+      find(ns.el, el => el.tag === 'input').value = '自订風格';
+      btn(ns.el, t('rcp.tagAddGo')).click(); await settle();
+      assert.deepEqual(customTags(S(), 'style'), ['自订風格']);
+      assert.ok(tmBtn(sh, 'ren', 'style', '自订風格'));
+      assert.equal(state.peekUndo(), t('rcp.tagAdded', { name: '自订風格' }));
+    } finally { env.done(); }
+  }
+});
 
 test('管理标签：筛选下面「管理标签」打开面板，每组列用着的标签和几道、没用到的预设；改名（合并、一样的不改）一次改完能撤销，筛选和面板跟着变', async () => {
   const env = setup({ seed: seedManaged });

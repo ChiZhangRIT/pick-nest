@@ -264,6 +264,12 @@ V1 沿用 babble：**逐条记录比 `updatedAt`，取较新的整条**；时间
 - **加到清单**：能加到首页上的食材清单（`groceryLists`：没删除、没归档的 `kind: 'grocery'`），默认 `defaultTarget(state, 给的)`：给的那张 → 预置的「食材」→ 第一张 → 都没有是 `null`（面板说先新建一张）。每一行 `recipeLines(state, recipe, { servings, listId })` → 换算过的用量 + `staple` + `have`（这张清单上同名的、要买或以后再说的那一条）+ `haveLabel`（它的 `totalLabel`）+ `added` / `addedLabel`（`have` 的 `needs` 里有这道食谱加的那几份（`recipeId` 是它）、一共多少）+ `checked`（常备品、可选的、这道菜已经加过的不勾：再打开面板多半是来看加了什么，一下点确认就把用量翻倍了；勾上就是再加一份）；面板上标常备品是按名字的，同名的几行（腌料、调味里各一个「盐」）一起取消勾；确认 `addRecipeToList(state, recipe, { listId, servings, keys, staples, source })`：先 `setStaple` 这次标 / 取消的，再把勾上的 `addNeeds`（来源由页面给 `a:<随机>`，`label` 抄食谱名字、`recipeId`），在一次 `ctx.mutate` 里。行的先后照 `orderedIngredients`（第 20 步）。第 21 步起清单上的那一样是 `canonicalName`（别名「莲藕」的用量放在「藕」上，`have`、`added` 也按它找；食谱里写的名字不一样时那一份记着它：`addNeeds` 行的 `ing`），面板那一行照写食谱里的名字、后面「清单上叫「藕」」，见下面「食材」
 - **编辑页的草稿**：`picknest.draft.recipe.<id | new>` = `{ w: 编辑页的工作副本, at }`，打字时随手存（0.4 秒防抖；切到后台（app 调页面的 `flush`）、`pagehide` 时马上存：iOS 页面一隐藏就停掉计时器），保存、取消、放弃（包括换页时问了点「放弃」）时删掉；下次打开同一个编辑页时接着用（说一句、可以放弃）。只在本机，不同步、不进备份
 
+### 独立创建的自定义标签
+
+「管理标签」每组的「＋添加」用 `createTag(state, group, name)` 创建独立选项，不改任何食谱。读 `customTags`；按 `tagId` 检查同组重名（预设的三种语言写法也算），空名字 / 不认识的组报 `rcp.err.tag`，已有的报 `rcp.err.tagExists`；已删的预设则恢复。编辑页 `tagChoices` 的顺序是预设 → 用过的 → 独立保存的（按名字）→ 草稿自己的，按 `tagId` 去重。筛选仍只列真正用到的标签。
+
+每个自定义标签存一项同步设置 `settings['customTags.<group>.<hash64(tagId)>'] = 标签原字`，删除写 `null`，时间在 `settingsAt`；使用已有的按键合并、保存、备份和撤销机制，两台设备各加一个不会互相覆盖，同名是同一个键。读取只认合法组和键值对应的非空字符串，预设不存进这里。`tagOverview` 每组额外返回 `custom: [{ tag }]`（尚未用于任何食谱的独立标签）；用过的只列在 `used`，不重复显示。`unused` / `deleted` 仍只放预设。独立标签即使没有食谱使用也能改名、删除；改名时同步改这个设置和所有活着的食谱，改成已有标签会合并，删除时同步去掉选项和食谱上的标签，重新添加不加回食谱。旧版本只在食谱上存的自定义标签照常可用，无需迁移。
+
 ## plan — 计划（第二版；第 13 步起在「日历」页里）
 
 ```js

@@ -9,7 +9,7 @@
 // 重复的食材（duplicateOf、mergeIngredient）、食材替换（ingredientNames、replacePreview、replaceDuplicates、replaceIngredient）。
 // 第 12 步：成品图 photo（{ sha256, mime, w, h, bytes }）跟着 saveRecipe 存，给了才改；图片本身不在这里（core/blobStore.js、core/photo.js）。
 import { normName, writeRecord, deletedRecord, newId, live, homeLists, itemId, normalizeTags, normalizePhoto, TAG_GROUPS, GROCERY_CATEGORIES,
-  RECIPE_TAG_PRESETS, isPresetTag, presetTagKey, tagId, tagTexts, setSetting } from './store.js';
+  RECIPE_TAG_PRESETS, isPresetTag, presetTagKey, tagId, tagTexts, setSetting, hash64 } from './store.js';
 import { STRINGS as RECIPE_STRINGS } from '../strings/recipes.js';
 import { own, isObj, str, safeKey } from './util.js';
 import { parseQuickAdd, readQty, isRecipeUnit, qtyLabel, QTY_MAX } from './parse.js';
@@ -298,6 +298,32 @@ export const recipeTags = (r) => normalizeTags(r && r.tags);
 export const recipeTagLabels = (r, t = zhT) => { const tg = recipeTags(r); return TAG_GROUPS.flatMap(g => tg[g].map(x => tagLabel(g, x, t))); };
 const isGroup = (/** @type {unknown} */ g) => TAG_GROUPS.includes(/** @type {any} */ (g));
 
+// 尚未用于食谱的自定义标签也要保存；每个标签一个设置键，离线在两台设备上各加一个不会互相覆盖。
+/** @param {string} group @param {unknown} tag */
+export const customTagKey = (group, tag) => `customTags.${group}.${hash64(tagId(group, tag))}`;
+/** 独立保存的自定义标签；null 是删除标记，随 settingsAt 同步。 @param {State} state @param {string} group @returns {string[]} */
+export function customTags(state, group) {
+  if (!isGroup(group)) return [];
+  return Object.entries(state.settings || {}).flatMap(([key, value]) => {
+    if (!key.startsWith(`customTags.${group}.`) || typeof value !== 'string' || !value.trim() || presetTagKey(group, value)) return [];
+    const tag = value.trim();
+    return key === customTagKey(group, tag) ? [tag] : [];
+  });
+}
+/** 创建可供所有食谱选用的标签；已有的报错，已删除的预设恢复。
+ * @param {State} state @param {string} group @param {unknown} name @param {number} [now]
+ * @returns {{ ok: true, value: string } | { ok: false, error: string }}
+ */
+export function createTag(state, group, name, now = Date.now()) {
+  const x = str(name).trim();
+  if (!x || !isGroup(group)) return { ok: false, error: 'rcp.err.tag' };
+  const value = presetTagKey(group, x) || x, id = tagId(group, value);
+  if (tagChoices(state, group).some(tag => tagId(group, tag) === id)) return { ok: false, error: 'rcp.err.tagExists' };
+  if (isPresetTag(group, value)) setTagHidden(state, group, value, false, now);
+  else setSetting(state, customTagKey(group, value), value, now);
+  return { ok: true, value };
+}
+
 /**
  * 加一个标签（编辑页「自己加」、点选项）：前后的空白去掉；空的 → { ok: false, error }；写的是某个预设（任何一种语言）→ 存它的键；
  * 这一组里已经有同一个（tagId 一样）→ 照旧（不重复加）
@@ -367,7 +393,7 @@ export function tagChoices(state, group, mine = [], collator = collatorFor('zh-H
   const used = /** @type {Record<string, { name: string }[]>} */ (usedTags(state, collator, t))[group] || [];
   const presets = isGroup(group) ? RECIPE_TAG_PRESETS[/** @type {'cuisine' | 'style'} */ (group)].map(k => '#' + k).filter(k => !isTagHidden(state, group, k)) : [];
   const seen = new Set(), out = [];
-  for (const x of [...presets, ...used.map(u => u.name), ...mine]) {
+  for (const x of [...presets, ...used.map(u => u.name), ...customTags(state, group).sort((a, b) => collator.compare(a, b)), ...mine]) {
     const id = tagId(group, x);
     if (!id || seen.has(id)) continue;
     seen.add(id); out.push(presetTagKey(group, x) || str(x).trim());
@@ -411,7 +437,7 @@ export function setTagHidden(state, group, tag, hidden, now = Date.now()) {
   return setSetting(state, hiddenTagKey(group, k), hidden ? true : null, now);
 }
 
-/** @typedef {{ used: { tag: string, n: number, preset: boolean }[], unused: { tag: string }[], deleted: { tag: string }[] }} TagGroupOverview */
+/** @typedef {{ used: { tag: string, n: number, preset: boolean }[], custom: { tag: string }[], unused: { tag: string }[], deleted: { tag: string }[] }} TagGroupOverview */
 /**
  * 管理标签的面板列什么，每组：used（有食谱用着的，usedTags 的顺序；删掉的预设又有食谱用了——别的设备同步来的、编辑页自己写的——也在这里，
  * 和别的一样能改名、删除）、unused（没有食谱用、没删的预设）、deleted（删掉的预设、没有食谱用的：「已删除的」里能恢复）；后两样按预设的顺序
@@ -427,6 +453,7 @@ export function tagOverview(state, collator = collatorFor('zh-Hans'), t = zhT) {
     const idle = RECIPE_TAG_PRESETS[g].map(k => '#' + k).filter(k => !ids.has(k));
     out[g] = {
       used: used[g].map(u => ({ tag: u.name, n: u.n, preset: isPresetTag(g, u.name) })),
+      custom: customTags(state, g).filter(k => !ids.has(tagId(g, k))).sort((a, b) => collator.compare(a, b)).map(tag => ({ tag })),
       unused: idle.filter(k => !isTagHidden(state, g, k)).map(k => ({ tag: k })),
       deleted: idle.filter(k => isTagHidden(state, g, k)).map(k => ({ tag: k })),
     };
@@ -453,8 +480,9 @@ export function checkTagRename(state, group, from, to) {
   const value = presetTagKey(group, x) || x, fromId = tagId(group, from), toId = tagId(group, value);
   const g = /** @type {'cuisine' | 'style'} */ (group);
   const hits = recipesWithTag(state, g, from).filter(r => recipeTags(r)[g].some(y => tagId(g, y) === fromId && y !== value));
-  if (!hits.length) return { ok: false, error: 'rcp.err.tagSame' };
-  const merge = toId !== fromId && usedTags(state)[g].some(u => tagId(g, u.name) === toId);
+  const saved = customTags(state, g).find(tag => tagId(g, tag) === fromId);
+  if (!hits.length && (!saved || saved === value)) return { ok: false, error: 'rcp.err.tagSame' };
+  const merge = toId !== fromId && [...usedTags(state)[g].map(u => u.name), ...customTags(state, g)].some(tag => tagId(g, tag) === toId);
   return { ok: true, value, n: hits.length, merge };
 }
 /**
@@ -475,6 +503,11 @@ export function renameTag(state, group, from, to, now = Date.now()) {
   }
   const oldKey = presetTagKey(g, from);
   if (oldKey && oldKey !== toId) setTagHidden(state, g, oldKey, true, now);
+  if (customTags(state, g).some(tag => tagId(g, tag) === fromId)) {
+    if (fromId !== toId) setSetting(state, customTagKey(g, from), null, now);
+    if (isPresetTag(g, c.value)) setTagHidden(state, g, c.value, false, now);
+    else setSetting(state, customTagKey(g, c.value), c.value, now);
+  }
   return c;
 }
 /**
@@ -487,6 +520,7 @@ export function deleteTag(state, group, tag, now = Date.now()) {
   const hits = recipesWithTag(state, group, tag);
   for (const r of hits) writeRecord(state, 'recipes', { ...r, tags: removeTag(r.tags, group, tag) }, now);
   setTagHidden(state, group, tag, true, now);
+  if (isGroup(group) && customTags(state, group).some(x => tagId(group, x) === tagId(group, tag))) setSetting(state, customTagKey(group, tag), null, now);
   return hits.length;
 }
 

@@ -10,7 +10,7 @@
 // 数据变了先比一下要画的东西（卡片、筛选）有没有变，没变不重画：加到清单、标常备品这种和食谱无关的修改，不把焦点从刚点的购物车上弄丢。
 // 第 12 步：有成品图的卡片左边一张圆角小图（ui/photo.js：这一页的 object URL 页面清理时放掉；本机没有、在下载的是淡淡的占位）。
 // 标签：预设存的是键，卡片、筛选上一律用 tagLabel 按界面语言写出来；筛选记的是 tagId（同一个标签不管哪种语言的写法都是一个）。
-// 筛选下面一行：「清除筛选」（在筛的时候）和「管理标签」（ui/tagSheet.js：改名、删除，删掉的预设能恢复；有食谱就有，没标签也能删预设）。
+// 筛选下面一行：「清除筛选」（在筛的时候）和「管理标签」（ui/tagSheet.js：添加、改名、删除，删掉的预设能恢复；没有食谱也能先建标签）。
 // 第 17 步：右上角「新建食谱」左边「AI 导入」（ui/aiImport.js 的面板；没食谱时也有）。识别好了打开新建食谱的编辑页（views/recipeEdit.js 的 handOff：
 // 地址带一次性的记号，编辑页自己拿、自己另存成草稿），什么也不自动保存；发之前面板先问：已经有一份没保存的新食谱（会被换掉），
 // 或者双栏右栏开着的编辑页改了没保存（会被放弃）。问过、说了换掉的，换页时不再问一遍（ctx.navigate 的 discard）。
@@ -80,8 +80,8 @@ export function render(main, params, ctx, deps = {}) {
     if (sig === lastSig) return;
     lastSig = sig;
     replaceBtn.hidden = !all;
-    // 「管理标签」：没有食谱时不画（没有要管的；预设藏不藏等有了食谱再说）
-    toolsEl.hidden = !all;
+    // 还没有食谱时也能先建标签，之后在编辑食谱时选用。
+    toolsEl.hidden = false;
     found.textContent = (q || filtering) && all ? (hits.length ? t('rcp.foundN', { n: hits.length }) : q ? t('rcp.notFound', { q }) : t('rcp.filterNone')) : '';
     drawFilter(used, filtering);
     if (!all) {

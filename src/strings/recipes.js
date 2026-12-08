@@ -69,6 +69,8 @@ export const STRINGS = {
     'rcp.cartFor': '把「{name}」加到清单',
     // 管理标签（「食谱」页筛选下面）
     'rcp.tagManage': '管理标签', 'rcp.tagUsedN': '{n} 道食谱', 'rcp.tagNone': '还没有食谱用这一组的标签。',
+    'rcp.tagAddFor': '添加{group}标签', 'rcp.tagAddHelp': '保存后可在编辑食谱时选用，不会自动加到任何食谱上。',
+    'rcp.tagAdded': '已添加标签「{name}」', 'rcp.tagCustomUnused': '未使用的自定义标签', 'rcp.err.tagExists': '这一组里已经有这个标签',
     'rcp.tagRename': '改名', 'rcp.tagRenameFor': '给「{name}」改名', 'rcp.tagRenameHelp': '用到它的食谱一起改。改成这一组里已有的名字，两个就合成一个。',
     'rcp.tagRenamed': '已把「{name}」改成「{to}」', 'rcp.tagMerged': '已把「{name}」合并到「{to}」', 'rcp.err.tagSame': '和原来的一样',
     'rcp.tagDeleteFor': '删除「{name}」', 'rcp.tagDelTitle': '删除标签「{name}」？', 'rcp.tagDelMsg': '{n} 道食谱上的这个标签会去掉，食谱本身不删。', 'rcp.tagDeleted': '已删除标签「{name}」',
@@ -137,6 +139,8 @@ export const STRINGS = {
     'rcp.cartFor': '把「{name}」加到清單',
     // 管理標籤
     'rcp.tagManage': '管理標籤', 'rcp.tagUsedN': '{n} 道食譜', 'rcp.tagNone': '還沒有食譜用這一組的標籤。',
+    'rcp.tagAddFor': '新增{group}標籤', 'rcp.tagAddHelp': '儲存後可在編輯食譜時選用，不會自動加到任何食譜上。',
+    'rcp.tagAdded': '已新增標籤「{name}」', 'rcp.tagCustomUnused': '尚未使用的自訂標籤', 'rcp.err.tagExists': '這一組裡已經有這個標籤',
     'rcp.tagRename': '改名', 'rcp.tagRenameFor': '幫「{name}」改名', 'rcp.tagRenameHelp': '用到它的食譜一起改。改成這一組裡已有的名稱，兩個就合併成一個。',
     'rcp.tagRenamed': '已把「{name}」改成「{to}」', 'rcp.tagMerged': '已把「{name}」合併到「{to}」', 'rcp.err.tagSame': '和原本的一樣',
     'rcp.tagDeleteFor': '刪除「{name}」', 'rcp.tagDelTitle': '刪除標籤「{name}」？', 'rcp.tagDelMsg': '{n} 道食譜上的這個標籤會拿掉，食譜本身不刪除。', 'rcp.tagDeleted': '已刪除標籤「{name}」',
@@ -211,6 +215,8 @@ export const STRINGS = {
     'rcp.replaceDupName': '“{name}”',
     'rcp.cartFor': 'Add “{name}” to a list',
     'rcp.tagManage': 'Manage Tags', 'rcp.tagUsedN': en('{n} recipe', '{n} recipes'), 'rcp.tagNone': 'No recipe uses a tag from this group yet.',
+    'rcp.tagAddFor': 'Add {group} Tag', 'rcp.tagAddHelp': 'Available when editing recipes after saving. It won’t be added to any recipe automatically.',
+    'rcp.tagAdded': 'Added the tag “{name}”', 'rcp.tagCustomUnused': 'Custom Tags Not in Use', 'rcp.err.tagExists': 'This group already has that tag',
     'rcp.tagRename': 'Rename', 'rcp.tagRenameFor': 'Rename “{name}”', 'rcp.tagRenameHelp': 'Every recipe that uses it changes too. Renaming it to a tag that’s already in this group merges the two.',
     'rcp.tagRenamed': 'Renamed “{name}” to “{to}”', 'rcp.tagMerged': 'Merged “{name}” into “{to}”', 'rcp.err.tagSame': 'That’s the same name',
     'rcp.tagDeleteFor': 'Delete “{name}”', 'rcp.tagDelTitle': 'Delete the tag “{name}”?',

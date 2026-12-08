@@ -701,8 +701,10 @@ select.f-in { width: 100%; }
 .rcp-ftools .link-btn { min-height: 36px; padding: 4px 2px; font-size: 14px; }
 .rcp-tagmgr { margin-left: auto; }
 /* 管理标签的面板（ui/tagSheet.js）：两组，每组用着的（名字、几道，右边「改名」「删除」）+ 没用到的预设（「删除」）+ 收着的「已删除的」（「恢复」） */
-.tm-sec > .group-h { margin: 14px 2px 8px; }
-.tm-sec:first-child > .group-h { margin-top: 4px; }
+.tm-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 2px 8px; }
+.tm-sec:first-child > .tm-heading { margin-top: 4px; }
+.tm-heading .group-h { margin: 0; }
+.tm-add { min-height: 44px; }
 .tm-row { flex-wrap: wrap; gap: 8px 12px; min-height: 52px; }
 .tm-text { flex: 1 1 8em; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .tm-name { min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
