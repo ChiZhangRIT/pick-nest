@@ -773,6 +773,121 @@ p.rcp-source { color: var(--ink-2); overflow-wrap: anywhere; }
 .re-photo-add .ic { width: 20px; height: 20px; }
 .re-photo-busy { margin: 8px 2px 0; }
 .re-photo .f-err { margin: 8px 2px 0; }
+/* 第 22 步：编辑过的图（有原图）下面一行「已自动裁成正方形 · 调整 · 用原图」 */
+.re-photo-orig { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; margin: 8px 2px 0; color: var(--muted); font-size: 14px; }
+.re-photo-orig-acts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.re-photo-orig .link-btn { padding: 6px 6px; }
+
+/* ---------- 编辑成品图（第 22 步，ui/photoEditor.js）：铺满整个屏幕的面板（不管哪种布局），最上面一行是吸顶的栏（--top-inset 让开刘海），
+   中间是预览（照 iPhone 的「照片」：框不动、照片在下面挪），下面工具和「裁剪 | 滤镜 | 调整」（横放的手机上在右边一栏）。
+   预览区的底不管浅色深色都是黑的：浅色的盘子、白底的照片上框也看得清；框外面压暗，框和三分线、四个角都有一圈深色的细边 ---------- */
+dialog.sheet.pe { width: 100vw; max-width: 100vw; height: 100vh; height: 100dvh; max-height: none; margin: 0; border-radius: 0; background: var(--bg); box-shadow: none; }
+dialog.sheet.pe .sheet-head { display: none; }
+dialog.sheet.pe .sheet-body { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
+/* 提示条在编辑器里时让开下面的「裁剪 | 滤镜 | 调整」 */
+dialog.sheet.pe #toast { bottom: calc(64px + env(safe-area-inset-bottom)); }
+.pe-body { flex: 1; display: flex; flex-direction: column; min-height: 0; --pe-stage: #0b0c0b; --pe-track: rgba(31, 36, 32, .2); }
+:root[data-theme="dark"] .pe-body { --pe-track: rgba(232, 235, 230, .24); }
+.pe-bar { position: sticky; top: 0; z-index: 3; flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
+  min-height: calc(48px + var(--top-inset)); padding: var(--top-inset) max(6px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left)); background: var(--bg); }
+.pe-bar > :first-child { justify-self: start; }
+.pe-bar > :last-child { justify-self: end; }
+.pe-done { font-weight: 600; }
+.pe-done:disabled { color: var(--faint); }
+.pe-main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.pe-stage { position: relative; flex: 1; min-height: 120px; overflow: hidden; background: var(--pe-stage); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.pe-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+.pe-frame { position: absolute; border: 1px solid rgba(255, 255, 255, .92); cursor: grab; outline: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 0 0 100vmax rgba(0, 0, 0, .55); }
+.pe-frame.is-dragging { cursor: grabbing; }
+.pe-frame:focus-visible { border-color: var(--accent-text); box-shadow: inset 0 0 0 2px var(--accent-text), 0 0 0 1px rgba(0, 0, 0, .35), 0 0 0 100vmax rgba(0, 0, 0, .55); }
+/* 三分线：拖的时候才出现 */
+.pe-grid { position: absolute; inset: 0; opacity: 0; transition: opacity .15s; pointer-events: none; }
+.pe-grid i { position: absolute; background: rgba(255, 255, 255, .6); box-shadow: 0 0 1px rgba(0, 0, 0, .6); }
+.pe-grid i:nth-child(1) { left: 33.33%; top: 0; bottom: 0; width: 1px; }
+.pe-grid i:nth-child(2) { left: 66.67%; top: 0; bottom: 0; width: 1px; }
+.pe-grid i:nth-child(3) { top: 33.33%; left: 0; right: 0; height: 1px; }
+.pe-grid i:nth-child(4) { top: 66.67%; left: 0; right: 0; height: 1px; }
+.pe-frame.is-dragging .pe-grid { opacity: 1; }
+/* 四个角：按的地方 44 × 44，看得见的是 L 形的粗角；四条边：中间一段（不和角叠）按得到、看不见 */
+.pe-handle { position: absolute; }
+.pe-nw, .pe-ne, .pe-sw, .pe-se { width: 44px; height: 44px; }
+.pe-handle::before { content: ""; position: absolute; width: 18px; height: 18px; border: 0 solid #fff; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, .7)); }
+.pe-n::before, .pe-s::before, .pe-e::before, .pe-w::before { content: none; }
+.pe-nw { left: -22px; top: -22px; cursor: nwse-resize; } .pe-nw::before { left: 19px; top: 19px; border-left-width: 3px; border-top-width: 3px; }
+.pe-ne { right: -22px; top: -22px; cursor: nesw-resize; } .pe-ne::before { right: 19px; top: 19px; border-right-width: 3px; border-top-width: 3px; }
+.pe-sw { left: -22px; bottom: -22px; cursor: nesw-resize; } .pe-sw::before { left: 19px; bottom: 19px; border-left-width: 3px; border-bottom-width: 3px; }
+.pe-se { right: -22px; bottom: -22px; cursor: nwse-resize; } .pe-se::before { right: 19px; bottom: 19px; border-right-width: 3px; border-bottom-width: 3px; }
+.pe-n, .pe-s { left: 22px; right: 22px; height: 44px; cursor: ns-resize; }
+.pe-n { top: -22px; } .pe-s { bottom: -22px; }
+.pe-e, .pe-w { top: 22px; bottom: 22px; width: 44px; cursor: ew-resize; }
+.pe-e { right: -22px; } .pe-w { left: -22px; }
+/* 说一句（正在打开、正在处理、没做成）：不挡框和四个角（点不到它）；拿不到原图时框不在，「再试一次」按得到 */
+.pe-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 10px;
+  max-width: min(420px, calc(100% - 32px)); margin: 0; padding: 12px 16px; border-radius: 12px; pointer-events: none;
+  background: var(--card); color: var(--ink-2); font-size: 14px; line-height: 1.45; text-align: center; box-shadow: var(--shadow-pop); }
+.pe-note[hidden] { display: none; }
+.pe-note.is-error { top: 12px; transform: translateX(-50%); color: var(--danger); }
+.pe-note.is-blocked { pointer-events: auto; }
+.pe-side { flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+.pe-strip { order: 1; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px;
+  padding: 0 max(16px, env(safe-area-inset-right), calc(50% - 300px)) 0 max(16px, env(safe-area-inset-left), calc(50% - 300px));
+  color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.pe-strip .link-btn { min-height: 44px; font-size: 14px; }
+.pe-panel { order: 2; flex: none; height: 188px; overflow-y: auto; padding: 4px max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); }
+.pe-pane { max-width: 600px; margin: 0 auto; }
+/* 比例那一排：一直铺到屏幕两边（横着滑），右边淡出一点（还有没看到的）；选着的那个滚到看得见 */
+.pe-chips { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding: 6px 16px; scroll-padding-inline: 16px; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+.pe-chips::-webkit-scrollbar { display: none; }
+.pe-chips .chip { flex: none; padding: 0 10px; }
+.pe-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+.pe-acts .btn { min-height: 44px; }
+.pe-rotate { display: inline-flex; align-items: center; gap: 6px; }
+.pe-rotate .ic { width: 18px; height: 18px; }
+/* 一条滑杆：标题（下面写着数）· 滑杆 · 重设 */
+.pe-slider { display: grid; grid-template-columns: 4.4em minmax(0, 1fr) 44px; align-items: center; column-gap: 8px; min-height: 44px; }
+.pe-slider[hidden] { display: none; }
+.pe-label { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+.pe-label-name { color: var(--ink-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pe-val { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pe-zero { color: var(--muted); }
+.pe-zero .ic { width: 18px; height: 18px; }
+.pe-zero.is-zero { visibility: hidden; }
+/* 滑杆：不用通用输入框的边框、底色（:where(input) 给的），自己画一条细线；把手看得见的是 24 px 的白圆，按得到的是 44 px（圆外面一圈透明） */
+input.pe-range { -webkit-appearance: none; appearance: none; width: 100%; min-height: 44px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+input.pe-range:focus { box-shadow: none; }
+input.pe-range:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+input.pe-range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--pe-track); }
+input.pe-range::-webkit-slider-thumb { -webkit-appearance: none; width: 44px; height: 44px; margin-top: -20px; border: 0; border-radius: 50%;
+  background: radial-gradient(circle closest-side, #fff 0 52%, rgba(0, 0, 0, .28) 55%, rgba(0, 0, 0, .08) 60%, transparent 66%); }
+input.pe-range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--pe-track); }
+input.pe-range::-moz-range-thumb { width: 44px; height: 44px; border: 0; border-radius: 50%;
+  background: radial-gradient(circle closest-side, #fff 0 52%, rgba(0, 0, 0, .28) 55%, rgba(0, 0, 0, .08) 60%, transparent 66%); }
+input.pe-range:disabled { opacity: .45; }
+.pe-tiles { display: flex; gap: 9px; overflow-x: auto; padding: 6px 8px; scroll-padding-inline: 8px; scrollbar-width: none; }
+.pe-tiles::-webkit-scrollbar { display: none; }
+.pe-tile { flex: none; display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 52px; padding: 2px 0; border: 0; background: none; color: var(--ink-2); font-size: 13px; }
+.pe-tile-img { display: block; width: 52px; height: 52px; border-radius: 10px; background: var(--fill); }
+.pe-tile[aria-pressed="true"] { color: var(--accent-text); font-weight: 600; }
+.pe-tile[aria-pressed="true"] .pe-tile-img { outline: 2.5px solid var(--accent-text); outline-offset: 2px; }
+.pe-tile:disabled, .pe-acts .btn:disabled, .pe-chips .chip:disabled { opacity: .45; }
+.pe-tabs { order: 3; flex: none; display: flex; justify-content: center; gap: 4px; padding: 2px 12px calc(4px + env(safe-area-inset-bottom)); border-top: .5px solid var(--line); background: var(--bg); }
+.pe-tab { position: relative; min-width: 88px; min-height: 46px; padding: 0 14px; border: 0; background: none; color: var(--muted); font-size: 15px; font-weight: 600; }
+.pe-tab[aria-selected="true"] { color: var(--accent-text); }
+.pe-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 26%; right: 26%; top: 0; height: 2.5px; border-radius: 2px; background: var(--accent-text); }
+/* 横放的手机：预览在左、工具在右一栏（竖着放不下预览 + 工具 + 三页） */
+@media (orientation: landscape) and (max-height: 560px) {
+  .pe-main { flex-direction: row; }
+  .pe-stage { min-height: 0; }
+  .pe-side { width: min(380px, 46%); border-left: .5px solid var(--line); }
+  .pe-strip { padding: 0 max(12px, env(safe-area-inset-right)) 0 12px; }
+  .pe-panel { flex: 1; height: auto; min-height: 0; padding-left: 12px; }
+  .pe-tabs { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+  .pe-tab { min-width: 0; flex: 1; }
+  dialog.sheet.pe #toast { bottom: calc(60px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) { .pe-grid { transition: none; } }
 /* 编辑食谱：顶栏「取消 · 标题 · 保存」（照 Babble 的编辑页）。双栏右栏的返回是藏起来的，「取消」不藏：上一页是这道食谱，不是左栏 */
 .back.text { padding-left: 10px; }
 .pane-detail .navbar .back.text { visibility: visible; }

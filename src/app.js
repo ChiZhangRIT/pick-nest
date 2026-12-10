@@ -72,7 +72,7 @@
 // 成品图（第 12 步；图片本身在 IndexedDB picknest-blobs：core/blobStore.js，不在 state 里；页面上显示用 ui/photo.js 的 photoPool）
 //   ctx.photos.put(blob) → Promise<{ sha256, mime, bytes }>   存一张（同样内容只存一份）
 //   ctx.photos.local(sha) → Promise<Blob | null>              本机有没有（不下载）
-//   ctx.photos.fetch(sha) → Promise<Blob | null>              本机没有就马上从同步仓库下载（没开同步 → null；下载出错抛出来）
+//   ctx.photos.fetch(sha) → Promise<Blob | null>              本机没有就马上从同步仓库下载（没开同步 → null；下载出错抛出来；第 22 步编辑成品图时的原图也这样按需下载）
 //   ctx.photos.canFetch()                                       开着同步（本机没有的能下载）
 //   ctx.photos.discard(sha) → Promise<boolean>                 删掉一张从来没上传过的（编辑页里加了又放弃的）；有没有食谱在用由页面先查
 //   ctx.photos.usage() → Promise<{ count, bytes } | null>      这台设备上存了几张、多大（设置 → 备份与恢复里写）

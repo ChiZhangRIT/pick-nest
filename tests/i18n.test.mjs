@@ -51,7 +51,7 @@ test('动态字段 {x} 三种语言一致；函数文案能用示例变量算出
 });
 
 test('每个文案文件只用自己的前缀；预置清单、预置分类都有文案', () => {
-  const prefix = { core: /^(common|nav)\./, plan: /^plan\./, lists: /^list\./, items: /^item\./, stores: /^store\./, catalog: /^cat\./, settings: /^set\./, recovery: /^recovery\./, sync: /^sync(Err)?\./, data: /^(data|backup|deleted)\./, awake: /^awake\./, search: /^search\./, recipes: /^rcp\./, log: /^log\./, estimate: /^est\./, ai: /^ai\./, ingredients: /^ing\./ };
+  const prefix = { core: /^(common|nav)\./, plan: /^plan\./, lists: /^list\./, items: /^item\./, stores: /^store\./, catalog: /^cat\./, settings: /^set\./, recovery: /^recovery\./, sync: /^sync(Err)?\./, data: /^(data|backup|deleted)\./, awake: /^awake\./, search: /^search\./, recipes: /^rcp\./, log: /^log\./, estimate: /^est\./, ai: /^ai\./, ingredients: /^ing\./, photo: /^pe\./ };
   assert.deepEqual(Object.keys(TABLES).sort(), Object.keys(prefix).sort());
   for (const [name, table] of Object.entries(TABLES)) for (const key of Object.keys(table['zh-Hans'])) assert.match(key, prefix[name], `${name}: ${key}`);
   for (const sys of SYS_LISTS) assert.ok(has('list.sys.' + sys), sys);
@@ -123,4 +123,13 @@ test('几个名字连成一串：中文用「、」，英文用逗号（「Uses:
   assert.equal(listJoin(['a', 'b']), 'a, b', '不给语言用界面的');
   setLang('zh-Hans');
   assert.equal(listJoin(['a', 'b']), 'a、b');
+});
+
+test('繁體（台灣）說「裁切」，不說「裁剪」（iPhone 的「照片」也是 裁切 / 濾鏡 / 調整；第 22 步）', () => {
+  for (const key of Object.keys(STRINGS['zh-Hant-TW'])) {
+    const v = STRINGS['zh-Hant-TW'][key];
+    const out = typeof v === 'function' ? v({ ...SAMPLE, w: 1, h: 1 }, { lang: 'zh-Hant-TW', num: String }) : String(v);
+    assert.ok(!out.includes('裁剪'), `${key} → ${out}`);
+  }
+  assert.equal(STRINGS['zh-Hant-TW']['pe.tab.crop'], '裁切');
 });

@@ -22,6 +22,9 @@
 //   压缩成长边 1600 px 的 JPEG（ui/photo.js 的 encodePhoto）→ 存进本机的图片库（ctx.photos.put，按 sha256）→ 工作副本的 photo 换成它；
 //   有图时「换一张」「删除图片」（删了 10 秒内能撤销）。和别的修改一样点「保存」才算。这次加的图保存、取消、放弃时还没有食谱用着
 //  （也不在别的草稿里）的从本机删掉（只删从来没上传过的）：不然换几次图本机就多几张没用的
+// 第 22 步：成品图编辑。新选的照片（AI 导入的截图也是）压好以后自动裁成正方形（ui/photoEditor.js 的 autoSquarePhoto：在设备上找菜在哪），
+//   压好的那张留着当原图（photo.orig），下面一行「已自动裁成正方形 · 调整 · 用原图」；有图时多一个「编辑」，打开全屏的编辑照片（裁剪、滤镜、调整），
+//   完成了换上做好的那张，「用原图」「还原原图」一下换回原图（10 秒内能撤销）。都和换图一样点「保存」才算；这次做出来的图没用上的保存、取消时照样删掉（原图也算）
 // 第 13 步：食材下面「每人份营养」（热量千卡、蛋白质 / 碳水 / 脂肪克，手动填的，都能不填）：日历里「吃了」这道菜时用它；
 //   写错的（读不出来、负数、太大）保存时标在那一格下面（core/foods.js 的 readNutrition，validateRecipe 的 errors.nutrition）
 // 第 15 步：下面一块「按食材估算」：按这一页现在写的食材（还没保存的也算）估算的每人份（core/estimate.js），「明细」打开估算的明细
@@ -38,9 +41,10 @@ import { field, showErr, onEnter } from '../ui/form.js';
 import { liveRecipe, validateRecipe, saveRecipe, sortIngredients, placeIngredients, orderedIngredients, duplicateOf, mergeIngredient, tagChoices, addTag, removeTag, hasTag,
   tagLabel, tagId, repeatedRows } from '../core/recipes.js';
 import { formatQty, readQty, stepQty } from '../core/parse.js';
-import { canon, newId, normName, hash64, normalizeTags, normalizePhoto, TAG_GROUPS, NUTRIENTS } from '../core/store.js';
-import { photoInUse } from '../core/photo.js';
+import { canon, newId, normName, hash64, normalizeTags, normalizePhoto, plainPhoto, TAG_GROUPS, NUTRIENTS } from '../core/store.js';
+import { photoInUse, photoShas } from '../core/photo.js';
 import { photoPool, encodePhoto, PhotoError, blobUrls } from '../ui/photo.js';
+import { photoEditor, autoSquarePhoto, canvasKit } from '../ui/photoEditor.js';
 import { importShots, clearImport } from '../ui/aiImport.js';
 import { collatorFor } from '../core/group.js';
 import { isObj } from '../core/util.js';
@@ -103,14 +107,14 @@ function draftPhotos(storage) {
       const k = storage.key(i);
       if (!k || !k.startsWith(DRAFT_PREFIX)) continue;
       const d = JSON.parse(storage.getItem(k) || 'null');
-      const p = d && d.w && normalizePhoto(d.w.photo);
-      if (p) out.add(p.sha256);
+      // 编辑过的图（第 22 步）还有原图：两张都是这份草稿用着的
+      for (const sha of photoShas(d && d.w && normalizePhoto(d.w.photo))) out.add(sha);
     }
   } catch (e) { /* 读不出来的草稿不算 */ }
   return out;
 }
 
-/** @param {{ storage?: any, encodePhoto?: typeof encodePhoto }} [deps]  测试用：假的 localStorage、假的图片压缩（不用浏览器解码） */
+/** @param {{ storage?: any, encodePhoto?: typeof encodePhoto, photoKit?: typeof canvasKit }} [deps]  测试用：假的 localStorage、假的图片压缩（不用浏览器解码）、假的 canvas（编辑成品图、自动裁成正方形） */
 export function render(main, params, ctx, deps = {}) {
   const isNew = params.sub === 'new';
   const id = isNew ? null : params.id;
@@ -186,8 +190,13 @@ export function render(main, params, ctx, deps = {}) {
   const encode = deps.encodePhoto || encodePhoto;
   const photos = photoPool(ctx, main);
   const added = new Set();            // 这次编辑里加进本机的图（sha）：保存、放弃时没有食谱用着的删掉
-  // 接着上次的草稿：草稿里换上的那张也是这个编辑页加的（放弃草稿时一样要删，不然一直留在本机）
-  if (draft && w.photo && !(src && src.photo && src.photo.sha256 === w.photo.sha256)) added.add(w.photo.sha256);
+  // 接着上次的草稿：草稿里换上的那张（编辑过的还有原图）也是这个编辑页加的（放弃草稿时一样要删，不然一直留在本机）
+  if (draft && w.photo) { const had = photoShas(src && src.photo); for (const sha of photoShas(w.photo)) if (!had.includes(sha)) added.add(sha); }
+  // 第 22 步：编辑成品图、新照片自动裁成正方形要 canvas（别的 App 里的浏览器、测试的假 DOM 没有就不给「编辑」，新照片照原图用）
+  const kit = deps.photoKit || canvasKit;
+  const canEdit = kit.supported();
+  /** @type {{ close: () => void } | null} 开着的「编辑照片」 */
+  let editor = null;
   let photoBusy = false, photoErr = '';
   // AI 导入的截图（这次打开 App 期间、就是做出这份草稿的那一次导入发的；App 被关掉过、后来又导入了别的就没有）：能挑一张当成品图，默认不选
   const shots = aiInfo ? importShots(aiInfo.id) : [];
@@ -212,12 +221,20 @@ export function render(main, params, ctx, deps = {}) {
         status, err, photoIn].filter(Boolean));
       return;
     }
+    // 第 22 步：编辑过的（有原图）下面一行：自动裁的「已自动裁成正方形 · 调整 · 用原图」，自己编辑过的「编辑过，原图还留着 · 还原原图」
+    const auto = !!(p.orig && p.edit && p.edit.auto);
     photoBox.replaceChildren(...[
       h('div.re-photo-has', null,
         photos.view(p, { cls: '.re-photo-thumb', alt: t('rcp.photo.alt', { name: w.name.trim() || t('rcp.untitled') }) }),
         h('div.re-photo-acts', null,
+          canEdit ? h('button.btn.re-photo-edit', { type: 'button', disabled: photoBusy, 'aria-haspopup': 'dialog', dataset: { fid: 're-photo-edit' }, onclick: () => openEditor() }, t('pe.edit')) : null,
           h('button.btn', { type: 'button', disabled: photoBusy, dataset: { fid: 're-photo-replace' }, onclick: () => photoIn.click() }, t('rcp.photo.replace')),
           h('button.btn.danger', { type: 'button', disabled: photoBusy, dataset: { fid: 're-photo-remove' }, onclick: () => removePhoto() }, t('rcp.photo.remove')))),
+      p.orig ? h('div.re-photo-orig', null,
+        h('span.re-photo-orig-text', null, t(auto ? 'pe.autoDone' : 'pe.edited')),
+        h('span.re-photo-orig-acts', null,
+          auto && canEdit ? h('button.link-btn', { type: 'button', disabled: photoBusy, 'aria-label': t('pe.adjustLabel'), 'aria-haspopup': 'dialog', dataset: { fid: 're-photo-adjust' }, onclick: () => openEditor() }, t('pe.adjust')) : null,
+          h('button.link-btn', { type: 'button', disabled: photoBusy, dataset: { fid: 're-photo-orig' }, onclick: () => useOriginal() }, t(auto ? 'pe.useOrig' : 'pe.restore')))) : null,
       status, err, photoIn].filter(Boolean));
   }
   /** 选好了一张：压缩、存进本机、换上（还没保存）；压缩不了、存不了 → 这一栏下面说一句，原来的图不动。→ 换上了没有 */
@@ -230,26 +247,73 @@ export function render(main, params, ctx, deps = {}) {
   async function processPhoto(file, ready = null) {
     photoBusy = true; photoErr = '';
     drawPhoto();
-    let put = null, size = null;
+    /** @type {import('../core/store.js').Photo | null} */
+    let next = null;
+    let put = null;
     try {
       if (!ctx.photos) throw new Error('no-store');
       const out = ready ? { blob: ready.blob, w: ready.w, h: ready.h } : await encode(file);
-      size = out;
       try { put = await ctx.photos.put(out.blob); } catch (e) { throw new Error('store'); }
+      next = normalizePhoto({ sha256: put.sha256, mime: put.mime, w: out.w, h: out.h, bytes: put.bytes });
+      // 第 22 步（用户定的）：新照片选好就自动裁成正方形，压好的这张留着当原图（能调整、能用回原图）。
+      // 裁不了（没有 canvas、内存不够）就照原图用、什么也不说：原图本身是好的，「编辑」里照样能裁
+      if (next && canEdit) {
+        try { next = (await autoSquarePhoto(ctx, next, out.blob, kit)) || next; } catch (e) { /* 照原图用 */ }
+      }
     } catch (e) {
       photoErr = e instanceof PhotoError ? 'rcp.photo.err.' + e.code : 'rcp.photo.err.store';
     }
     photoBusy = false;
-    if (unmounted || done) { if (put) sweep([put.sha256]); return false; }
-    if (put && size) {
-      added.add(put.sha256);
-      w.photo = normalizePhoto({ sha256: put.sha256, mime: put.mime, w: size.w, h: size.h, bytes: put.bytes });
+    const shas = next ? photoShas(next) : put ? [put.sha256] : [];
+    if (unmounted || done) { if (shas.length) sweep(shas); return false; }
+    if (next) {
+      for (const sha of shas) added.add(sha);
+      w.photo = next;
       touched();
     }
     drawPhoto();
     // 点了保存在等它的话焦点不动（马上就离开这一页了；没处理成的话 save 自己把焦点给这一栏）
     if (!saving) focusFid(w.photo ? 're-photo-replace' : 're-photo-add');
-    return !!(put && size);
+    return !!next;
+  }
+  /**
+   * 「编辑」「调整」：全屏的编辑照片（ui/photoEditor.js）。完成了换上做好的那张（还没保存，和换图一样点「保存」才算）；
+   * 关上以后焦点回到「编辑」（编辑页重画过，按 data-fid 找新的那个按钮）
+   */
+  function openEditor() {
+    const from = w.photo;
+    if (!from || photoBusy || editor || !canEdit) return;
+    editor = photoEditor(ctx, { photo: from, deps: { kit },
+      onDone: (next, how) => {
+        const had = photoShas(from), fresh = photoShas(next).filter(sha => !had.includes(sha));
+        if (unmounted || done) { sweep(fresh); return; }
+        for (const sha of fresh) added.add(sha);
+        w.photo = next; photoErr = '';
+        touched();
+        drawPhoto();
+        if (how === 'restore') restoredToast(from);
+      },
+      onClose: () => { editor = null; if (!unmounted) focusFid(w.photo ? 're-photo-edit' : 're-photo-add'); } });
+  }
+  /** 「用原图」「还原原图」：一下就换回原图（编辑过的那张不要了，保存时没用就删掉），10 秒内能撤销 */
+  function useOriginal() {
+    const prev = w.photo;
+    if (!prev || !prev.orig || photoBusy) return;
+    w.photo = plainPhoto(prev.orig); photoErr = '';
+    touched();
+    drawPhoto();
+    focusFid(canEdit ? 're-photo-edit' : 're-photo-replace');
+    restoredToast(prev);
+  }
+  /** @param {import('../core/store.js').Photo} prev 换回原图以前的那张 */
+  function restoredToast(prev) {
+    ctx.toast(t('pe.restored'), { ms: 10000, action: { label: t('common.undo'), run: () => {
+      if (done || unmounted || !w.photo || !prev.orig || w.photo.sha256 !== prev.orig.sha256 || w.photo.orig) return;
+      w.photo = prev;
+      touched();
+      drawPhoto();
+      focusFid(canEdit ? 're-photo-edit' : 're-photo-replace');
+    } } });
   }
   function removePhoto() {
     const prev = w.photo;
@@ -271,7 +335,7 @@ export function render(main, params, ctx, deps = {}) {
     if (!ctx.photos) return;
     const inDrafts = draftPhotos(storage);
     for (const sha of list) {
-      if ((w.photo && w.photo.sha256 === sha && !done) || photoInUse(ctx.state, sha) || inDrafts.has(sha)) continue;
+      if ((w.photo && photoShas(w.photo).includes(sha) && !done) || photoInUse(ctx.state, sha) || inDrafts.has(sha)) continue;
       added.delete(sha);
       Promise.resolve(ctx.photos.discard(sha)).catch(() => {});
     }
@@ -559,8 +623,8 @@ export function render(main, params, ctx, deps = {}) {
     // 马上另存（App 随时可能被关掉）、地址换回 #/r/new（刷新、下次打开都是接着改这份草稿，不会再找那个记号）；换掉的那份草稿里刚加的图没人用了就删掉
     persist();
     if (ctx.replaceHash) ctx.replaceHash('/r/new');
-    const old = before && normalizePhoto(before.w.photo);
-    if (old) sweep([old.sha256]);
+    const old = photoShas(before && normalizePhoto(before.w.photo));
+    if (old.length) sweep(old);
   }
 
   // ---------- 保存、取消 ----------
@@ -661,6 +725,7 @@ export function render(main, params, ctx, deps = {}) {
       main.removeEventListener('keydown', onKey);
       window.removeEventListener('pagehide', onPageHide);
       if (!done) persist(); else dropDraft();
+      if (editor) editor.close();
       photos.revoke();
       shotUrls.revoke();
     },

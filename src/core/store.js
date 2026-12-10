@@ -8,6 +8,7 @@
 // 预置的清单、商店、分类用固定 id、updatedAt 0，由 ensureSeeds() 补。细节见 docs/DATA_MODEL.md。
 import { isObj, str, own, safeKey } from './util.js';
 import { toSimplified } from './hanzi.js';
+import { normalizeEdit } from './photoEdit.js';
 // 预设标签三种语言的写法（只读文案表里 rcp.tag.* 那几条）：存进食谱的是键，读到任何一种语言写出来的字都要认回这个键（normalizeTags）
 import { STRINGS as RECIPE_STRINGS } from '../strings/recipes.js';
 
@@ -59,8 +60,9 @@ import { STRINGS as RECIPE_STRINGS } from '../strings/recipes.js';
  * 食谱的标签（第 11 步）：菜系、风格两组，存的是写出来的字（预设的也是），同一组里 normName 一样的只有一个
  */
 /**
- * @typedef {{ sha256: string, mime: string, w: number | null, h: number | null, bytes: number | null }} Photo
- * 食谱的成品图（第 12 步）：sha256 是图片内容的哈希（小写 64 位十六进制），图片本身在本机的 IndexedDB（core/blobStore.js）和同步仓库的 images/ 里
+ * @typedef {{ sha256: string, mime: string, w: number | null, h: number | null, bytes: number | null, orig?: Photo, edit?: import('./photoEdit.js').PhotoEdit }} Photo
+ * 食谱的成品图（第 12 步）：sha256 是图片内容的哈希（小写 64 位十六进制），图片本身在本机的 IndexedDB（core/blobStore.js）和同步仓库的 images/ 里。
+ * 第 22 步：编辑过的（裁剪、滤镜……）还有原图 orig（同样的形状，没有 orig / edit）和做出这张图的参数 edit；显示的一律是外面这张
  */
 /**
  * @typedef {Base & { name: string, servings: number | null, steps: string, source: string, note: string, ings: Ingredient[], tags: RecipeTags, photo: Photo | null,
@@ -318,17 +320,46 @@ export function normalizeRecipe(rec, id = rec && rec.id) {
 
 /** 正整数（像素、字节数）；不是 → null @param {unknown} v */
 const posInt = v => { const n = numOrNull(v); return n != null && n > 0 ? Math.round(n) : null; };
-/**
- * 整理成品图（第 12 步）：不是对象、sha256 不是 64 位十六进制的 → null（指不到哪张图，留着只会一直显示「没有这张图」）；
- * sha256 转小写（文件名、本机的键都是小写）；mime 去掉参数、转小写，没写的是 image/jpeg；宽高、字节数不是正整数的 → null；别的字段（新版加的）原样留着
- * @param {unknown} p @returns {Photo | null}
- */
-export function normalizePhoto(p) {
+/** 一张图本身（没有 orig / edit）：sha256 不对 → null；别的字段原样留着 @param {unknown} p @returns {Photo | null} */
+function photoFile(p) {
   if (!isObj(p) || typeof p.sha256 !== 'string') return null;
   const sha256 = p.sha256.trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
   const mime = str(p.mime).toLowerCase().split(';')[0].trim() || 'image/jpeg';
   return /** @type {Photo} */ ({ ...copySafe(p), sha256, mime, w: posInt(p.w), h: posInt(p.h), bytes: posInt(p.bytes) });
+}
+/**
+ * 整理成品图（第 12 步）：不是对象、sha256 不是 64 位十六进制的 → null（指不到哪张图，留着只会一直显示「没有这张图」）；
+ * sha256 转小写（文件名、本机的键都是小写）；mime 去掉参数、转小写，没写的是 image/jpeg；宽高、字节数不是正整数的 → null；别的字段（新版加的）原样留着。
+ * 第 22 步：编辑过的图还带着原图 orig（同样的形状）和编辑参数 edit（core/photoEdit.js 的 normalizeEdit，按原图的宽高夹）。
+ * orig 认不出、没有宽高（不知道裁剪框在哪）、就是这张图自己 → orig、edit 都去掉（只是一张普通的图）；没有 orig 的 edit 也去掉
+ * @param {unknown} p @returns {Photo | null}
+ */
+export function normalizePhoto(p) {
+  const out = photoFile(p);
+  if (!out) return null;
+  const o = isObj(p) ? p : {};
+  const orig = photoFile(o.orig);
+  if (orig) { delete orig.orig; delete orig.edit; }
+  if (!orig || !orig.w || !orig.h || orig.sha256 === out.sha256) { delete out.orig; delete out.edit; return out; }
+  out.orig = orig;
+  out.edit = normalizeEdit(o.edit, orig.w, orig.h);
+  return out;
+}
+/** 一张图本身（去掉 orig、edit）：「还原原图」换上的、编辑没编辑过的图时的原图（第 22 步） @param {Photo} p @returns {Photo} */
+export function plainPhoto(p) {
+  const { orig, edit, ...rest } = p;
+  return /** @type {Photo} */ (normalizePhoto(rest));
+}
+/**
+ * 编辑做好的一张 → recipe.photo（第 22 步）：存进图片库的结果（sha256、mime、字节数）+ 做出来多大 + 原图 + 编辑参数。
+ * 原图的宽高照打开它时量的（记录上的不对也以图本身为准：裁剪框是按它算的）
+ * @param {{ sha256: string, mime: string, bytes: number }} put @param {{ w: number, h: number }} size
+ * @param {Photo} orig @param {{ w: number, h: number }} origSize @param {import('./photoEdit.js').PhotoEdit} edit @returns {Photo}
+ */
+export function editedPhoto(put, size, orig, origSize, edit) {
+  return /** @type {Photo} */ (normalizePhoto({ sha256: put.sha256, mime: put.mime, w: size.w, h: size.h, bytes: put.bytes,
+    orig: { ...plainPhoto(orig), w: origSize.w, h: origSize.h }, edit }));
 }
 
 /** 食谱标签的两组（第 11 步） */

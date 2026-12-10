@@ -1,6 +1,7 @@
 // @ts-check
 // 食谱的成品图（第 12 步）里不碰 DOM 的部分：压缩到多大（fitSize）、一步步缩小的每一步（resizeSteps）、仓库里的文件名（photoPath）、
-// 哪些图有食谱在用（recipePhotos：上传、后台下载按它；photoInUse：编辑页放弃时能不能删掉刚加的那张）、占了多少地方怎么写（fmtBytes）。
+// 哪些图有食谱在用（recipePhotos：上传、后台下载按它；photoInUse：编辑页放弃时能不能删掉刚加的那张；第 22 步编辑过的图还有原图，photoShas）、
+// 占了多少地方怎么写（fmtBytes）。编辑（裁剪、滤镜、自动裁成正方形）不碰 DOM 的部分在 core/photoEdit.js。
 // 解码、画到 canvas、编成 JPEG 在 ui/photo.js（要浏览器）；图片本身存在 core/blobStore.js，同步在 core/sync.js。
 // recipe.photo 的整理（normalizePhoto）在 store.js，和别的字段的整理放在一起。
 import { isObj, own } from './util.js';
@@ -52,22 +53,39 @@ export const photoPath = (sha, mime) => `images/${sha}.${extForMime(mime || PHOT
 /** @param {State} state */
 const recipesOf = (state) => (isObj(own(state && state.data, 'recipes')) ? Object.values(state.data.recipes) : []);
 
+/** 一张成品图记录用着的图片（sha256）：显示的这张，编辑过的还有原图（第 22 步） @param {unknown} p @returns {string[]} */
+export function photoShas(p) {
+  if (!isObj(p) || typeof p.sha256 !== 'string' || !SHA_RE.test(p.sha256)) return [];
+  const o = isObj(p.orig) && typeof p.orig.sha256 === 'string' && SHA_RE.test(p.orig.sha256) && p.orig.sha256 !== p.sha256 ? [p.orig.sha256] : [];
+  return [p.sha256, ...o];
+}
+/** @param {any} p @returns {string} */
+const mimeOf = (p) => (typeof p.mime === 'string' && p.mime ? p.mime : PHOTO_MIME);
+
 /**
  * 有食谱在用的图：sha256 → mime，改得晚的食谱的图在前（后台下载先下新的）。
- * includeDeleted：删掉的食谱（在「最近删除」里，能恢复）的也算——上传时要算：在这台设备上删了、别的设备恢复了，图得在云端；后台下载不算（不为看不到的食谱占流量）
- * @param {State} state @param {{ includeDeleted?: boolean }} [opts] @returns {Map<string, string>}
+ * includeDeleted：删掉的食谱（在「最近删除」里，能恢复）的也算——上传时要算：在这台设备上删了、别的设备恢复了，图得在云端；后台下载不算（不为看不到的食谱占流量）。
+ * originals（第 22 步）：编辑过的图的原图也算（排在所有显示的图后面）——上传、「还有没有食谱用着」要算：原图在才能再编辑、还原；
+ * 后台下载不算：原图只在编辑的时候用，到时候再下（ctx.photos.fetch），不为每道食谱多下一张
+ * @param {State} state @param {{ includeDeleted?: boolean, originals?: boolean }} [opts] @returns {Map<string, string>}
  */
-export function recipePhotos(state, { includeDeleted = false } = {}) {
+export function recipePhotos(state, { includeDeleted = false, originals = false } = {}) {
   const list = recipesOf(state).filter(r => isObj(r) && isObj(r.photo) && typeof r.photo.sha256 === 'string' && SHA_RE.test(r.photo.sha256) && (includeDeleted || !r.deleted));
   list.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
   /** @type {Map<string, string>} */
   const out = new Map();
-  for (const r of list) if (!out.has(r.photo.sha256)) out.set(r.photo.sha256, typeof r.photo.mime === 'string' && r.photo.mime ? r.photo.mime : PHOTO_MIME);
+  for (const r of list) if (!out.has(r.photo.sha256)) out.set(r.photo.sha256, mimeOf(r.photo));
+  if (originals) {
+    for (const r of list) {
+      const [, o] = photoShas(r.photo);
+      if (o && !out.has(o)) out.set(o, mimeOf(r.photo.orig));
+    }
+  }
   return out;
 }
 
-/** 有没有哪道食谱（删掉了的也算）用着这张图 @param {State} state @param {string} sha */
-export const photoInUse = (state, sha) => recipePhotos(state, { includeDeleted: true }).has(sha);
+/** 有没有哪道食谱（删掉了的也算）用着这张图（原图也算） @param {State} state @param {string} sha */
+export const photoInUse = (state, sha) => recipePhotos(state, { includeDeleted: true, originals: true }).has(sha);
 
 /**
  * 占了多少地方：不到 1 MB 写 KB（至少 1 KB），10 MB 以下一位小数，再大写整数。三种语言都写 KB / MB（中文界面里也这么写）

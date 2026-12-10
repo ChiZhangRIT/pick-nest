@@ -777,3 +777,53 @@ test('合并别名（第 21 步）：操作和同步穿插着来，先拉过再�
     for (const d of devs) assert.equal(canon(d), canon(cloud), `第 ${k} 组：没有收敛`);
   }
 });
+
+// ---------- 成品图的编辑（第 22 步）：photo 带原图 orig、编辑参数 edit，跟着整条食谱取较新的 ----------
+// 编辑参数里有小数（拉直、裁剪框）、会被夹回图里：整理要是不稳（再整理一次又变），合并就不收敛。随机换图、编辑、还原原图、改名字
+function photoMaker(rnd) {
+  const pickOf = a => a[Math.floor(rnd() * a.length)];
+  const seed = ensureSeeds(blankState());
+  const id = saveRecipe(seed, null, { name: '红烧肉' }, 1000).id;
+  const base = () => ensureSeeds(normalizeState(structuredClone(seed)));
+  const SHAS = ['a', 'b', 'c', 'd'].map(c => c.repeat(64));
+  const num = (lo, hi) => lo + rnd() * (hi - lo);
+  const op = (s, at) => {
+    const r = s.data.recipes[id], x = rnd();
+    let photo;
+    if (x < 0.2) photo = { sha256: pickOf(SHAS), mime: 'image/jpeg', w: 1600, h: 1200, bytes: 300000 };
+    else if (x < 0.6) {
+      const orig = { sha256: pickOf(SHAS), mime: 'image/jpeg', w: pickOf([1600, 1200, 1067]), h: pickOf([1200, 1600]), bytes: 300000 };
+      photo = { sha256: pickOf(SHAS), mime: 'image/jpeg', w: 1200, h: 1200, bytes: 200000, orig,
+        edit: { crop: { x: num(-200, 900), y: num(-200, 900), w: num(10, 2000), h: num(10, 2000) }, rotate: pickOf([0, 90, 180, 270, 45]), straighten: num(-20, 20),
+          aspect: pickOf(['square', 'free', 'r16x9', 'x']), filter: pickOf(['none', 'mono', 'vintage', '?']), strength: num(-10, 120), adjust: { brightness: num(-150, 150), warmth: num(-50, 50) }, auto: rnd() < 0.3 } };
+    } else if (x < 0.8) photo = r.photo && r.photo.orig ? r.photo.orig : null;      // 还原原图（没有原图就删掉图）
+    if (x < 0.8) saveRecipe(s, id, { name: r.name, photo }, at);
+    else saveRecipe(s, id, { name: pickOf(['红烧肉', '红烧肉（妈妈的）', '东坡肉']) }, at);
+    return s;
+  };
+  return { base, op };
+}
+
+test('成品图的编辑：顺序无关、重复合并结果不变、整理两次一样；三台设备穿插着同步会收敛（随机操作）', () => {
+  const rnd = prng(73), { base, op } = photoMaker(rnd);
+  for (let k = 0; k < 200; k++) {
+    const a = base(), b = base();
+    let at = 2000;
+    for (const s of [a, b]) for (let i = 0, n = 1 + Math.floor(rnd() * 4); i < n; i++) op(s, (at += 100 * (1 + Math.floor(rnd() * 5))));
+    for (const s of [a, b]) assert.equal(canon(normalizeState(structuredClone(s))), canon(s), `第 ${k} 组：整理两次不一样`);
+    const ab = merged(a, b);
+    assert.equal(canon(ab), canon(merged(b, a)), `第 ${k} 组：merge(a,b) ≠ merge(b,a)`);
+    assert.equal(canon(merged(ab, a)), canon(ab), `第 ${k} 组：再合并 a 变了`);
+    assert.equal(canon(merged(ab, ab)), canon(ab), `第 ${k} 组：和自己合并变了`);
+  }
+  for (let k = 0; k < 100; k++) {
+    const devs = [base(), base(), base()];
+    let cloud = devs[0], at = 2000;
+    for (let step = 0; step < 10; step++) {
+      const i = Math.floor(rnd() * 3);
+      if (rnd() < 0.6) op(devs[i], (at += 100)); else cloud = devs[i] = merged(devs[i], cloud);
+    }
+    for (let r = 0; r < 2; r++) for (let i = 0; i < 3; i++) cloud = devs[i] = merged(devs[i], cloud);
+    for (const d of devs) assert.equal(canon(d), canon(cloud), `第 ${k} 组：没有收敛`);
+  }
+});

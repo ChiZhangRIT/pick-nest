@@ -10,6 +10,8 @@
 //                         上传 picknest.json 之前再看一眼那份数据：传图期间又存了带新图的食谱，先把那几张传了（传上去的 JSON 里的图都看过）。
 //                         本机缺的图：一轮成功以后在后台按「改得晚的食谱在前」下载，页面正看着的马上下载（getBlob）；云端还没有的 5 分钟内不再问；
 //                         本机存不下的（空间满了）留在内存里，后台先停下，不一轮一轮重下
+//                         第 22 步：编辑过的图还有原图（recipe.photo.orig），一样要先传（不然别的设备拿到的记录指着仓库里没有的原图、编辑不了）；
+//                         后台只下载显示的那张，原图等打开编辑器时再按需下载（getBlob）
 // 每一轮：确认仓库是私有的（5 分钟内确认过就不再问；要新建文件时一定再问）→ 先拉取、逐条合并（两边都 normalizeState，mergeStates，
 // ensureSeeds，交给 applyRemote 保存）→ 本机有云端没有的改动才上传（带着云端版本号 sha；别的设备抢先改过会返回 409 / 422，
 // 就重新拉取、合并再传，最多 4 次，中间等一小会儿、带点随机，免得两台设备一直撞在一起）。
@@ -359,6 +361,9 @@ export function createSync(o) {
   }
 
   // ---------- 图片上传 ----------
+  // 要传的图：有食谱用着的（删掉的食谱的也传：别的设备可能从「最近删除」里恢复），编辑过的图的原图也传（第 22 步：别的设备上要能再编辑、还原原图）。
+  // 页面要看的那张按需下载时查 mime 也按它（原图在编辑器里按需下载）
+  const UP_REFS = { includeDeleted: true, originals: true };
   /** @param {SyncConfig} cfg @param {string} p */
   const pathOf = (cfg, p) => `/repos/${cfg.repo}/contents/${p}`;
   /** 读 JSON，读不出来当没有（只用来核对 sha） @param {any} r */
@@ -409,7 +414,7 @@ export function createSync(o) {
    */
   async function uploadBlobs(cfg) {
     if (!blobs) return;
-    const refs = recipePhotos(o.getState(), { includeDeleted: true });
+    const refs = recipePhotos(o.getState(), UP_REFS);
     const fresh = new Set([...refs.keys()].filter(s => !upSeen.has(s)));
     for (const s of fresh) upSeen.add(s);
     let left = 0;                                    // 这一次还没传完的（被打断时还算没传）
@@ -428,7 +433,7 @@ export function createSync(o) {
       for (const b of todo) {
         if (stopped(cfg)) return;
         // 列表是开始时算的：传的过程中这张图没有食谱用了（换了图、合并进来了别的）就不传
-        if (recipePhotos(o.getState(), { includeDeleted: true }).has(b.sha256)) {
+        if (recipePhotos(o.getState(), UP_REFS).has(b.sha256)) {
           try {
             await uploadBlob(cfg, b.sha256, refs.get(b.sha256) || b.mime);
           } catch (e) {
@@ -452,7 +457,7 @@ export function createSync(o) {
     }
   }
   /** 要传的这份数据里有这一轮还没看过的图（传图的时候、409 重新拉取以后又存了带新图的食谱） */
-  const unseenPhotos = () => !!blobs && [...recipePhotos(o.getState(), { includeDeleted: true }).keys()].some(s => !upSeen.has(s));
+  const unseenPhotos = () => !!blobs && [...recipePhotos(o.getState(), UP_REFS).keys()].some(s => !upSeen.has(s));
 
   // ---------- 图片下载 ----------
   /** @type {Map<string, Promise<Blob | null>>} */
@@ -606,7 +611,7 @@ export function createSync(o) {
     if (mem) return mem;
     const cfg = o.getConfig();
     if (!cfg || tokenProblem(cfg.token) || recentlyMissing(sha)) return null;
-    const blob = await fetchBlob(cfg, sha, recipePhotos(o.getState(), { includeDeleted: true }).get(sha) || PHOTO_MIME);
+    const blob = await fetchBlob(cfg, sha, recipePhotos(o.getState(), UP_REFS).get(sha) || PHOTO_MIME);
     if (blob && !memBlobs.has(sha)) doneDown(sha);
     return blob;
   }

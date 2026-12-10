@@ -6,6 +6,7 @@
 //                      马上下载（大图写「正在下载图片…」），下载好了换成图；卡片、计划里的小图（装饰）只用本机的，不下载——一页几十张同时下载
 //                      会挤掉正看着的那张大图，后台按「改得晚的在前」一张一张下。拿不到（没开同步、云端也没有、下载出错）→ 安安静静的占位
 //                      （大图写「这台设备上没有这张图」，是矮矮的一条）。后台下载好了（ctx.on('photo')）把这个页面上还空着的那几张换成图
+//   decodeImage / shrinkCanvas / canvasJpeg  解码、一步步缩小、编 JPEG：第 22 步编辑成品图（ui/photoEditor.js）也用这几个，不另写一套
 // 不拼 HTML；用户的图只经过 Blob / object URL（CSP 的 img-src 要有 blob:）。
 import { h, icon } from './dom.js';
 import { t } from '../i18n.js';
@@ -17,8 +18,8 @@ export class PhotoError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
 
-/** 解码成能画到 canvas 上的 → { source, w, h, close } */
-async function decodeImage(file) {
+/** 解码成能画到 canvas 上的 → { source, w, h, close }（编辑成品图也用它打开原图：ui/photoEditor.js） @param {Blob} file */
+export async function decodeImage(file) {
   // <img> 先：Safari 认得的格式（HEIC）它都认得，EXIF 的方向浏览器自己摆正（image-orientation 默认 from-image，drawImage 也按摆正的画）。
   // 只等 onload，不用 img.decode()：iOS 上大图偶尔 decode() 报 EncodingError，图其实是好的
   const url = URL.createObjectURL(file);
@@ -39,24 +40,37 @@ async function decodeImage(file) {
   throw new PhotoError('decode');
 }
 
-/** 一步步缩小、编成 JPEG → Blob（浏览器编不出 JPEG 时 toBlob 给 PNG，类型照 Blob 自己的） */
-async function drawJpeg(source, sw, sh, size) {
+/**
+ * 一步步缩小到 size（每次最多缩一半，见 core/photo.js 的 resizeSteps）→ canvas；第一步铺白底（透明的 PNG 编成 JPEG 会变黑底）。
+ * 用过的中间那几张马上放掉：iOS 所有 canvas 加起来的内存有上限。编辑成品图时缩小的预览也用它（ui/photoEditor.js）
+ * @param {CanvasImageSource} source @param {number} sw @param {number} sh @param {{ w: number, h: number }} size @returns {HTMLCanvasElement}
+ */
+export function shrinkCanvas(source, sw, sh, size) {
+  /** @type {any} */
   let src = source;
   let first = true;
   for (const step of resizeSteps(sw, sh, size.w, size.h)) {
     const c = document.createElement('canvas');
     c.width = step.w; c.height = step.h;
     const g = c.getContext('2d');
-    if (!g) throw new PhotoError('encode');
+    if (!g) { if (src !== source) { src.width = 0; src.height = 0; } throw new PhotoError('encode'); }
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'high';
-    if (first) { g.fillStyle = '#fff'; g.fillRect(0, 0, step.w, step.h); first = false; }   // 透明的 PNG 编成 JPEG 会变黑底
+    if (first) { g.fillStyle = '#fff'; g.fillRect(0, 0, step.w, step.h); first = false; }
     g.drawImage(src, 0, 0, step.w, step.h);
-    if (src !== source) { src.width = 0; src.height = 0; }   // 马上放掉上一步的 canvas：iOS 所有 canvas 加起来的内存有上限
+    if (src !== source) { src.width = 0; src.height = 0; }   // 马上放掉上一步的 canvas
     src = c;
   }
-  const blob = await new Promise(resolve => { try { src.toBlob(resolve, PHOTO_MIME, PHOTO_QUALITY); } catch (e) { resolve(null); } });
-  src.width = 0; src.height = 0;
+  return src;
+}
+/** canvas → JPEG（PHOTO_QUALITY）的 Blob；浏览器编不出 JPEG 时 toBlob 给 PNG，类型照 Blob 自己的；编不出 → null @param {HTMLCanvasElement} c @returns {Promise<Blob | null>} */
+export const canvasJpeg = (c) => new Promise(resolve => { try { c.toBlob(resolve, PHOTO_MIME, PHOTO_QUALITY); } catch (e) { resolve(null); } });
+
+/** 一步步缩小、编成 JPEG → Blob */
+async function drawJpeg(source, sw, sh, size) {
+  const c = shrinkCanvas(source, sw, sh, size);
+  const blob = await canvasJpeg(c);
+  c.width = 0; c.height = 0;
   if (!blob || !blob.size) throw new PhotoError('encode');
   return blob;
 }

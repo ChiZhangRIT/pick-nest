@@ -339,3 +339,31 @@ test('还剩几张在下载（pendingDown）：后台和页面在下同一张时
   assert.equal(ipad.sync.status().pendingDown, 0);
   assert.equal(gh.log.filter(l => l.includes('images/')).length, texts.length, '每张只下载一次');
 });
+
+test('第 22 步：编辑过的图连原图一起先传（都在 JSON 前面）；别的设备后台只下载显示的那张，原图打开编辑器时按需下载（getBlob），下载好了也不传回去', async () => {
+  const gh = mockGitHub(), mac = device(gh, 'Mac'), ipad = device(gh, 'iPad');
+  const orig = await mac.blobs.putBlob(new Blob(['测试图片：原图'], { type: 'image/jpeg' }));
+  const shown = await mac.blobs.putBlob(new Blob(['测试图片：裁成正方形的'], { type: 'image/jpeg' }));
+  mac.put('recipes', { id: 'r_a', name: '测试 r_a', ings: [], photo: { ...shown, w: 1200, h: 1200, orig: { ...orig, w: 1600, h: 1200 }, edit: { crop: { x: 400, y: 0, w: 1200, h: 1200 }, auto: true } } });
+  assert.deepEqual(await mac.run(), { ok: true });
+  const putJson = gh.log.indexOf('PUT /repos/me/data/contents/' + DATA);
+  const putOrig = gh.log.indexOf(IMG('测试图片：原图')), putShown = gh.log.indexOf(IMG('测试图片：裁成正方形的'));
+  assert.ok(putShown > 0 && putOrig > 0 && putOrig < putJson && putShown < putJson, '两张都在 JSON 前面传');
+  assert.deepEqual(await mac.blobs.pendingUploads('me/data'), []);
+  assert.equal(gh.json().state.data.recipes.r_a.photo.orig.sha256, orig.sha256);
+
+  gh.log.length = 0;
+  assert.deepEqual(await ipad.run(), { ok: true });
+  assert.deepEqual(gh.log.filter(l => l.startsWith('GET') && l.includes('images/')), ['GET /repos/me/data/contents/' + photoPath(shown.sha256)], '后台只下载显示的那张');
+  assert.equal(await ipad.blobs.hasBlob(orig.sha256), false);
+  const b = await ipad.sync.getBlob(orig.sha256);
+  assert.equal(await b.text(), '测试图片：原图', '打开编辑器时按需下载原图');
+  assert.equal(await ipad.blobs.hasBlob(orig.sha256), true);
+  assert.deepEqual(await ipad.blobs.pendingUploads('me/data'), [], '下载来的原图不再传回去');
+  // iPad 上「还原原图」：显示的变成原图，不再有编辑过的那张——那张不用再传、也不下载
+  ipad.put('recipes', { ...ipad.state.data.recipes.r_a, photo: { ...orig, w: 1600, h: 1200 } });
+  gh.log.length = 0;
+  await ipad.run();
+  assert.ok(!gh.log.some(l => l.startsWith('PUT') && l.includes('images/')), '原图本来就在仓库里：不传');
+  assert.equal(gh.json().state.data.recipes.r_a.photo.orig, undefined);
+});
