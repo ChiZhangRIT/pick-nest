@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildRequest, parseResponse, outputTextFrom, aiDraft, errorFor, errorMessage, importRecipe, listModels, checkModel, isChatModel,
+import { sourceParts, buildRequest, parseResponse, outputTextFrom, aiDraft, errorFor, errorMessage, importRecipe, listModels, checkModel, isChatModel,
   aiSettings, aiPatch, keyProblem, modelProblem, cleanUrl, checkInput, blobToDataUrl, instructionsFor, headersFor, AiError,
   isShareSnippet, linkMode, siteOf, pageRead,
   RECIPE_SCHEMA, AI_PRESETS, AI_MAX_INGS, AI_MAX_OUTPUT, AI_MAX_IMAGES, OPENAI_BASE } from '../src/core/aiImport.js';
@@ -442,4 +442,18 @@ test('key 只在本机设置里：同步、备份的代码不碰它，AI 导入�
   // key 只在 Authorization 头里拼出来（headersFor），别处不拿它拼字
   const core = read('src/core/aiImport.js');
   assert.equal((core.match(/Bearer \$\{key\}/g) || []).length, 1);
+});
+
+test('食谱的来源拆成一段一段：几个链接各自一行、各自能点开（带 # 的照留），中间的字照写；只隔着空白、逗号、竖线的不算一段；打不开的留在字里', () => {
+  assert.deepEqual(sourceParts('https://v.douyin.com/Z9hvs36i4Gc/ https://v.douyin.com/AbCd12/ https://v.douyin.com/XyZ9/'), [
+    { href: 'https://v.douyin.com/Z9hvs36i4Gc/', text: 'v.douyin.com/Z9hvs36i4Gc' },
+    { href: 'https://v.douyin.com/AbCd12/', text: 'v.douyin.com/AbCd12' },
+    { href: 'https://v.douyin.com/XyZ9/', text: 'v.douyin.com/XyZ9' }]);
+  assert.deepEqual(sourceParts('抖音 https://www.example.com/a#t=30，小红书：http://xhslink.com/a/x。'), [
+    { text: '抖音' }, { href: 'https://www.example.com/a#t=30', text: 'example.com/a#t=30' }, { text: '小红书' }, { href: 'http://xhslink.com/a/x', text: 'xhslink.com/a/x' }]);
+  assert.deepEqual(sourceParts('https://example.com/菜谱/红烧肉'), [{ href: 'https://example.com/%E8%8F%9C%E8%B0%B1/%E7%BA%A2%E7%83%A7%E8%82%89', text: 'example.com/菜谱/红烧肉' }], '中文照中文显示');
+  assert.deepEqual(sourceParts('妈妈教的'), [{ text: '妈妈教的' }]);
+  assert.deepEqual(sourceParts('看 http://localhost/x 和 javascript:alert(1)'), [{ text: '看 http://localhost/x 和 javascript:alert(1)' }], '打不开的不当链接');
+  assert.deepEqual(sourceParts('  '), []);
+  assert.deepEqual(sourceParts(null), []);
 });

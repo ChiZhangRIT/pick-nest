@@ -121,17 +121,48 @@ const URL_RE = /https?:\/\/[^\s<>"'，。、；：！？「」『』【】（）
  */
 export function cleanUrl(s) {
   const m = new RegExp(URL_RE.source, 'i').exec(String(s || ''));
-  if (!m) return '';
-  let raw = m[0];
+  return m ? tidyUrl(m[0], false) : '';
+}
+/**
+ * 找到的一个链接整理好；不是能打开的网址 → ''
+ * @param {string} raw @param {boolean} keepHash 食谱的来源照写的留着 #后面的（视频的时间点之类）；导入时不要（「#comments」不是另一页）
+ */
+function tidyUrl(raw, keepHash) {
   // 末尾的标点是句子的（「…看这个 https://x.com/a.」）；右括号只在没配对时才去掉（维基百科的 …_(dish) 是链接的一部分）
   const count = (/** @type {RegExp} */ re) => (raw.match(re) || []).length;
   while (/[.,;:!?\]]$/.test(raw) || (raw.endsWith(')') && count(/\(/g) < count(/\)/g))) raw = raw.slice(0, -1);
   try {
     const u = new URL(raw);
     if (!/^https?:$/.test(u.protocol) || u.username || u.password || !u.hostname.includes('.')) return '';
-    u.hash = '';
+    if (!keepHash) u.hash = '';
     return u.toString();
   } catch (e) { return ''; }
+}
+/** 链接显示成什么：去掉 https://、www.、末尾的 /，中文照中文写（不是一串 %E4…） @param {string} href */
+function linkLabel(href) {
+  const s = href.replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/$/, '');
+  try { return decodeURI(s); } catch (e) { return s; }
+}
+/**
+ * 食谱的「来源」拆成一段一段：可能贴了好几个链接、中间夹着字（「抖音 https://… 小红书 https://…」），每个链接单独一行、各自能点开
+ * （以前整段当一个链接：只看得到一行，点了打开的是拼坏的地址）；别的字照原文。只隔着空白、逗号、顿号、竖线这类的不算一段
+ * @param {unknown} source @returns {Array<{ href: string, text: string } | { href?: undefined, text: string }>}
+ */
+export function sourceParts(source) {
+  const s = String(source || '');
+  /** @type {Array<{ href?: string, text: string }>} */
+  const out = [];
+  const addText = (/** @type {string} */ x) => { const v = x.replace(/^[\s,，、;；|｜/·・.。:：!！?？]+|[\s,，、;；|｜/·・.。:：!！?？]+$/g, ''); if (v) out.push({ text: v }); };
+  let last = 0;
+  for (const m of s.matchAll(new RegExp(URL_RE.source, 'gi'))) {
+    const href = tidyUrl(m[0], true);
+    if (!href) continue;                      // 打不开的（localhost、带密码的）留在字里
+    addText(s.slice(last, m.index));
+    out.push({ href, text: linkLabel(href) });
+    last = /** @type {number} */ (m.index) + m[0].length;
+  }
+  addText(s.slice(last));
+  return /** @type {any} */ (out);
 }
 const SNIPPET_MAX = 80;                      // 分享出来的那一句：标题、一串乱码、「复制本条信息，打开【小红书】App…」，去掉链接一般几十个字
 /**

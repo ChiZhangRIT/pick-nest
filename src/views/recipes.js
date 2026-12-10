@@ -115,12 +115,12 @@ export function render(main, params, ctx, deps = {}) {
     clearBtn.hidden = !filtering;
     filterEl.replaceChildren(...groups.map(g => h('div.rcp-frow', { role: 'group', 'aria-label': t('rcp.tag.' + g) },
       h('span.rcp-flabel', { 'aria-hidden': 'true' }, t('rcp.tag.' + g)),
-      used[g].map(({ name }) => {
+      h('span.rcp-fchips', null, used[g].map(({ name }) => {
         // fid 用 tagId 的哈希：标签是用户写的，里面可能有引号，不能直接放进选择器
         const k = tagId(g, name), on = ui.tags[g].has(k), f = `rcp-f-${g}-${hash64(k)}`;
         return h('button.chip.rcp-fchip', { type: 'button', 'aria-pressed': String(on), dataset: { fid: f },
           onclick: () => { if (on) ui.tags[g].delete(k); else ui.tags[g].add(k); refocus(f); } }, tagLabel(g, name, t));
-      }))));
+      })))));
   }
   function clearFilter() {
     for (const g of TAG_GROUPS) ui.tags[g].clear();

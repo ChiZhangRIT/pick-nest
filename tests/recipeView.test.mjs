@@ -683,6 +683,22 @@ function seedTagged(s) {
     quick: id('快手番茄蛋', { cuisine: [], style: ['快手', '下饭'] }) };
 }
 
+test('一道食谱的来源有好几个链接：一个一行（不挤成一行省略掉），各自打开自己的那一个；中间的字照写', async () => {
+  const env = setup({ seed: (s) => ({ bzr: saveRecipe(s, null, { name: '把子肉', servings: '', ings: [{ name: '五花肉' }],
+    source: 'https://v.douyin.com/Z9hvs36i4Gc/ https://v.douyin.com/AbCd12/ 小红书 http://xhslink.com/a/x' }, now()).id }) });
+  try {
+    const main = env.mount(recipeView, { name: 'recipe', id: env.ids.bzr });
+    const box = byCls(main, 'rcp-sources');
+    assert.ok(box, '来源放在一块里，一段一行');
+    assert.deepEqual(allCls(box, 'rcp-source').map(x => [x.tag, x.attrs.href || '', x.textContent]), [
+      ['a', 'https://v.douyin.com/Z9hvs36i4Gc/', 'v.douyin.com/Z9hvs36i4Gc'],
+      ['a', 'https://v.douyin.com/AbCd12/', 'v.douyin.com/AbCd12'],
+      ['p', '', '小红书'],
+      ['a', 'http://xhslink.com/a/x', 'xhslink.com/a/x']]);
+    assert.ok(allCls(box, 'rcp-source').filter(x => x.tag === 'a').every(a => a.attrs.target === '_blank' && a.attrs.rel === 'noopener noreferrer'));
+  } finally { env.done(); }
+});
+
 test('「食谱」页：卡片上写着标签；按标签筛选（一组里任一、两组之间都要），点了焦点还在那个标签上；没符合的说一句、能清除；选的标签没人用了自己去掉', async () => {
   const env = setup({ seed: seedTagged });
   try {
@@ -694,6 +710,7 @@ test('「食谱」页：卡片上写着标签；按标签筛选（一组里任�
     const rows = allCls(main, 'rcp-frow');
     assert.deepEqual(rows.map(r => r.attrs['aria-label']), ['菜系', '风格']);
     assert.deepEqual(allCls(rows[1], 'rcp-fchip').map(c => c.textContent), ['下饭', '快手', '宴客'], '用得多的在前，一样多按名字（拼音）');
+    assert.ok(rows.every(r => byCls(r, 'rcp-fchips') && allCls(byCls(r, 'rcp-fchips'), 'rcp-fchip').length === allCls(r, 'rcp-fchip').length), '标签放在能折行的一块里（组名在左边）');
     const chip = (g, name) => fid(env.main, `rcp-f-${g}-${hash64(tagId(g, name))}`);
     chip('cuisine', '川菜').click();
     chip('cuisine', '湘菜').click();
@@ -1279,4 +1296,14 @@ test('粘贴食材：这道菜里已经有的、这次贴的上面已经有的�
     const names = allCls(main, 're-row').map(r => byCls(r, 're-name').value);
     assert.deepEqual(names, ['五花肉', '洋葱', '香菜', '生抽', '盐', '老抽', '蚝油', '冰糖', '蚝油'], '没手动排过的整张按类别排（第 20 步起存过的也是），粘贴的接在各自那一组里');
   } finally { env.done(); }
+});
+
+test('样式：筛选的标签折行（不横着滑），来源的链接折行、不省略', async () => {
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel) => { const m = new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(css); assert.ok(m, sel); return m[1]; };
+  assert.match(rule('.rcp-fchips'), /flex-wrap: wrap/);
+  assert.doesNotMatch(rule('.rcp-frow'), /overflow-x/);
+  assert.match(rule('.rcp-source span'), /overflow-wrap: anywhere/);
+  assert.doesNotMatch(rule('.rcp-source span'), /nowrap|ellipsis/);
 });

@@ -688,12 +688,13 @@ select.f-in { width: 100%; }
 .rcp-page-tags { margin: 10px 4px 0; }
 /* 食谱页上写全：卡片、筛选里省略了的长标签，在这里要能看全（不然只有编辑页里看得到） */
 .rcp-page-tags .rcp-tag { font-size: 13px; padding: 2px 9px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-/* 按标签筛选：每组一排，横着滑（标签多了不把卡片挤下去）；组名在最前 */
-.rcp-filter { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; }
-.rcp-frow { display: flex; align-items: center; gap: 6px; margin: 0 -16px; padding: 4px 16px; overflow-x: auto; scrollbar-width: none; }
-.rcp-frow::-webkit-scrollbar { display: none; }
-.rcp-flabel { flex: none; min-width: 2.6em; color: var(--muted); font-size: 13px; font-weight: 600; }
-.rcp-fchip { flex: none; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 按标签筛选：每组一行、组名在最前，标签多了折到下一行，和组名后面的第一个对齐（不用横着滑才看得到后面的：2026-12-09 用户要的）。
+   上下两行隔 10px：.chip 的点按区上下各多 6px，隔得太近点的是另一行的 */
+.rcp-filter { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 0; }
+.rcp-frow { display: flex; align-items: flex-start; gap: 6px; }
+.rcp-flabel { flex: none; min-width: 2.6em; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 32px; }
+.rcp-fchips { display: flex; flex-wrap: wrap; gap: 10px 6px; min-width: 0; }
+.rcp-fchip { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rcp-fclear { align-self: flex-start; min-height: 36px; padding: 4px 2px; font-size: 14px; }
 .lp-empty .rcp-fclear { margin-top: 14px; }
 /* 筛选下面一行：「清除筛选」（在筛的时候）在左，「管理标签」靠右（「清除筛选」出现、消失时它不跳） */
@@ -736,10 +737,12 @@ select.f-in { width: 100%; }
 /* 一道食谱 */
 .rcp-head .lp-name { padding: 0 4px; }
 .rcp-sub { margin: 6px 4px 0; color: var(--muted); font-size: 14px; }
-.rcp-source { display: flex; align-items: center; gap: 6px; max-width: 100%; margin: 8px 4px 0; color: var(--accent-text); font-size: 14px; }
-p.rcp-source { color: var(--ink-2); overflow-wrap: anywhere; }
-.rcp-source span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rcp-source .ic { flex: none; width: 16px; height: 16px; }
+/* 来源：一个链接一行，长的折行（不省略：几个链接挤在一行里只看得到第一个）；链接上下留到 44px 好点，几个连着也分得开 */
+.rcp-sources { display: flex; flex-direction: column; margin: 4px 4px 0; }
+.rcp-source { display: flex; align-items: flex-start; gap: 6px; max-width: 100%; margin: 0; padding: 12px 0; color: var(--accent-text); font-size: 14px; line-height: 20px; }
+p.rcp-source { padding: 6px 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.rcp-source span { min-width: 0; overflow-wrap: anywhere; }
+.rcp-source .ic { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .rcp-ing { align-items: flex-start; min-height: 48px; }
 .rcp-ing-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .rcp-ing-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; }

@@ -17,7 +17,7 @@ import { t } from '../i18n.js';
 import { liveRecipe, recipeName, deleteRecipe, recipeTagLabels, orderedIngredients } from '../core/recipes.js';
 import { isStaple } from '../core/memory.js';
 import { qtyLabel } from '../core/parse.js';
-import { cleanUrl } from '../core/items.js';
+import { sourceParts } from '../core/aiImport.js';
 import { addToListSheet } from '../ui/addToList.js';
 import { dishSheet } from '../ui/dishSheet.js';
 import { todayDay } from '../core/dates.js';
@@ -71,7 +71,7 @@ export function render(main, params, ctx) {
   }
   function draw() {
     const r = rec();
-    const url = r.source ? cleanUrl(r.source) : '';
+    const sources = sourceParts(r.source);
     const ings = orderedIngredients(ctx.state, r).filter(g => g.name.trim());
     const text = (cls, s) => h('div.card.rcp-prose' + cls, null, s);
     // 没写做法、备注的那两块是 null：replaceChildren 会把 null 写成字「null」（只有 h() 跳过 null），先 filter 掉
@@ -81,10 +81,10 @@ export function render(main, params, ctx) {
         h('h1.lp-name', { tabindex: -1, dataset: { fid: 'lp-title' } }, recipeName(r, t)),
         h('p.rcp-sub', null, recipeMeta(r)),
         tagsOf(r),
-        // 来源：链接只当 http / https 打开（新标签页、不带来源），别的（「妈妈教的」、坏链接）照原文写
-        r.source.trim() ? (url
-          ? h('a.rcp-source', { href: url, target: '_blank', rel: 'noopener noreferrer' }, icon('open'), h('span', null, r.source.trim()))
-          : h('p.rcp-source', null, r.source.trim())) : null,
+        // 来源：几个链接一个一行、长了折行（只当 http / https 打开：新标签页、不带来源），别的（「妈妈教的」、坏链接）照原文写
+        sources.length ? h('div.rcp-sources', null, sources.map(p => (p.href
+          ? h('a.rcp-source', { href: p.href, target: '_blank', rel: 'noopener noreferrer' }, icon('open'), h('span', null, p.text))
+          : h('p.rcp-source', null, p.text)))) : null,
         h('div.rcp-acts', null,
           // 还没写食材：「加到清单」不当主按钮（打开也没什么可加的），主要的事是去「编辑」
           h('button.btn.rcp-add' + (ings.length ? '.primary' : ''), { type: 'button', dataset: { fid: 'rcp-add' }, onclick: () => addToListSheet(ctx, id) }, icon('cart'), t('rcp.addToList')),
