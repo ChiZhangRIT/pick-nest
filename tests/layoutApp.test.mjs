@@ -297,7 +297,7 @@ test('三种布局里每个画面的第一个子元素都是吸顶的栏：顶�
     };
     const rcp = window.__picknest.ctx.put('recipes', { name: '番茄炒蛋', servings: 2, ings: [{ name: '番茄', qty: 2, unit: '个' }] });
     const PAGES = ['#/', '#/stores', '#/recipes', '#/calendar', '#/settings', '#/l/l_groceries', '#/s/s_costco', '#/s/none', '#/search',
-      '#/settings/stores', '#/settings/categories', '#/settings/sync', '#/settings/data', '#/settings/goals', '#/settings/ai', '#/deleted',
+      '#/settings/stores', '#/settings/categories', '#/settings/sync', '#/settings/data', '#/settings/goals', '#/settings/ai', '#/settings/share', '#/deleted',
       '#/r/' + rcp.id, '#/r/' + rcp.id + '/edit', '#/r/new'];
     for (const w of [390, 800, 1180]) {
       resize(w);

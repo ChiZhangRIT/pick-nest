@@ -21,6 +21,33 @@ export const PHOTO_MAX_PIXELS = 100e6;
 export const SHA_RE = /^[0-9a-f]{64}$/;
 
 /**
+ * JPEG 有多大（从 SOF 段读宽高，不解码）→ { w, h }；不是 JPEG、找不到 SOF → null。
+ * 收件匣（第 23 步）显示缩略图、交给 AI 导入之前先看一眼：捷径漏了缩小那一步的原图（几千万像素）在 iPhone 的 Safari 上一解码就会把页面弄崩
+ * @param {Uint8Array} b
+ */
+export function jpegSize(b) {
+  if (!b || b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 3 < b.length) {
+    if (b[i] !== 0xff) { i++; continue; }                     // 段和段之间不该有别的字节：往后找下一个 FF
+    const m = b[i + 1];
+    if (m === 0xff) { i++; continue; }                        // 填充的 FF
+    if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }   // 没有长度的标记
+    if (m === 0xd9 || m === 0xda) return null;                // 图像数据开始了还没见到 SOF
+    const len = (b[i + 2] << 8) | b[i + 3];
+    // SOF0–SOF15（C4 是 DHT、C8 是保留的、CC 是 DAC，不是 SOF）：FF Cx 长度(2) 精度(1) 高(2) 宽(2)
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+      if (i + 8 >= b.length) return null;
+      const h = (b[i + 5] << 8) | b[i + 6], w = (b[i + 7] << 8) | b[i + 8];
+      return w && h ? { w, h } : null;
+    }
+    if (len < 2) return null;
+    i += 2 + len;
+  }
+  return null;
+}
+
+/**
  * 压缩后的尺寸：长边超过 max 时等比缩到 max（四舍五入到整像素，最小 1），不放大；宽高认不出 → null
  * @param {number} w @param {number} h @param {number} [max] @returns {{ w: number, h: number } | null}
  */

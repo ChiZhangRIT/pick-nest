@@ -19,6 +19,7 @@
 // ETag 只在真的合并成功以后才记（不然以后的 304 会把没合并进来的那一版挡在外面）；文件超过 1 MB 时 contents API 不给内容，再用 raw 格式取原文。
 // 同一时间只跑一轮（一条 promise 队列；切到后台的直接上传先打断正在跑的那一轮）；本机修改计数（editVersion）在上传期间变了，上传完仍算有改动。
 // 请求太多（429、403 + 剩余 0）是暂时的：报 rate，带着能再试的时刻（app 在那之前不自动同步），不当成令牌或权限问题。
+// 第 23 步的收件匣：inbox/ 下面捷径写进来的分享（inboxList / inboxBytes / inboxDelete，规则和节奏在 core/inbox.js），不属于一轮同步。
 import { normalizeState, mergeStates, ensureSeeds, canon, fileProblem } from './store.js';
 import { isObj, str } from './util.js';
 import { sha256Hex } from './sha256.js';
@@ -43,6 +44,10 @@ export const GH_API = 'https://api.github.com';
 export const SYNC_FILE = 'picknest.json';
 export const APP_ID = 'picknest';
 export const CODE_PREFIX = 'picknest-sync:';
+// 收件匣（第 23 步）：捷径写分享的文件夹；进地址的路径只收分享的那两种文件名（列表是 GitHub 给的，用之前再查一遍：inbox/.、inbox/.. 这种进不了地址）。
+// 文件名的规矩在 core/inbox.js（这里和那边的 ID 写法要一样）
+export const INBOX_DIR = 'inbox';
+export const INBOX_PATH_RE = /^inbox\/\d{8}-\d{6}-[A-Za-z0-9]{1,32}(?:\.txt|-\d{1,4}\.[jJ][pP][eE]?[gG])$/;
 // object 格式：超过 1 MB 的文件也能拿到 sha（content 是空的），默认格式会直接报错
 const ACCEPT_OBJ = 'application/vnd.github.object+json', ACCEPT_RAW = 'application/vnd.github.raw+json';
 const VERIFY_MS = 5 * 60 * 1000;              // 「仓库是私有的」确认多久有效（仓库可能被改成公开、删掉重建）
@@ -713,5 +718,91 @@ export function createSync(o) {
   /** 等后台下载做完（测试用） */
   async function downloadsIdle() { while (dlLoop) await dlLoop; }
 
-  return { syncNow, checkRepo, readRemote, idle, getBlob, kickDownloads, downloadsIdle, status: () => ({ ...st }) };
+  // ---------- 收件匣（第 23 步：捷径把分享的东西写进 inbox/，规则在 core/inbox.js） ----------
+  // 不属于一轮同步：出错不算同步出错（由 core/inbox.js 的 createInbox 记着）。列、取原文是 detached 的（只读，和一轮同步一起跑也没关系）；
+  // 删要提交，排进同步的那条队列（exclusive）：同一个分支上两个提交同时进去，后到的会 409，白白用掉 picknest.json、成品图上传的重试次数
+  //（几次以后就是 mergeFail / blobUp）。切到后台的直接上传照样先打断它（这次没删的下次再删）。
+  // 只读、只删 inbox/ 下面的文件，不碰 picknest.json。列的时候带 ETag：没变的是 304，不算进 GitHub 的请求次数
+  let inboxEtag = /** @type {string | null} */ (null), inboxRepo = /** @type {string | null} */ (null);
+  /** @type {any[] | null} */
+  let inboxCache = null;
+  /** 开着同步、令牌是 Fine-grained 的才发（和一轮同步一样） */
+  function inboxCfg() {
+    const cfg = o.getConfig();
+    if (!cfg) throw new SyncError('off');
+    const bad = tokenProblem(cfg.token);
+    if (bad) throw new SyncError(bad);
+    if (inboxRepo !== cfg.repo) { inboxRepo = cfg.repo; inboxEtag = null; inboxCache = null; }
+    return cfg;
+  }
+  /** 列 inbox/（还没有这个文件夹 = 404 = 空的）→ [{ type, name, path, sha, size }] */
+  async function inboxList() {
+    const cfg = inboxCfg();
+    const r = await gh(cfg, 'GET', pathOf(cfg, INBOX_DIR), { etag: inboxCache ? inboxEtag : null, detached: true });
+    if (r.status === 304 && inboxCache) return inboxCache.slice();
+    // 先接住 404：httpError 会当成仓库不见了（下一轮重新确认私有），这里只是还没人分享过
+    if (r.status === 404) { inboxEtag = null; inboxCache = []; return []; }
+    if (!r.ok) throw httpError(r);
+    const j = await json(r, true);
+    // inbox 是个文件（不是文件夹）：当成空的，不碰它
+    inboxCache = (Array.isArray(j) ? j : []).filter(isObj).map(e => ({ type: e.type, name: e.name, path: e.path, sha: e.sha, size: e.size }));
+    inboxEtag = header(r, 'ETag');
+    return inboxCache.slice();
+  }
+  /**
+   * 取一个文件的原文（raw）。下载之前、之后都查大小；git blob sha 要和列表里的一样（列了以后被换过的不用）；jpeg：开头要是 JPEG 的（捷径转好的），
+   * 不是的不交给页面。列了以后被删了（别的设备导入、删掉了）→ inboxGone
+   * @param {import('./inbox.js').InboxFile} file @param {{ max?: number, jpeg?: boolean }} [opts] @returns {Promise<Uint8Array>}
+   */
+  async function inboxBytes(file, { max = Infinity, jpeg = false } = {}) {
+    const cfg = inboxCfg();
+    if (!isObj(file) || !INBOX_PATH_RE.test(str(file.path))) throw new SyncError('inboxBad');
+    if (Number(file.size) > max) throw new SyncError('inboxBig');
+    const bytes = await getBytes(cfg, pathOf(cfg, file.path));
+    if (!bytes) { inboxEtag = null; throw new SyncError('inboxGone'); }
+    if (bytes.length > max) throw new SyncError('inboxBig');
+    const git = await gitBlobSha(bytes);
+    if (git && file.sha && git !== file.sha) throw new SyncError('shaMismatch');
+    if (jpeg && !(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)) throw new SyncError('inboxBad');
+    return bytes;
+  }
+  /**
+   * 排进同步的队列里跑（和一轮同步不同时提交）；跑的时候算「正在跑的一轮」：切到后台的直接上传先打断它（fn 里的请求变成 aborted）
+   * @template T @param {() => Promise<T>} fn @returns {Promise<T>}
+   */
+  function exclusive(fn) {
+    return queue(async () => {
+      const ctl = current = new AbortController();
+      try { return await fn(); } finally { if (current === ctl) current = null; }
+    });
+  }
+  /**
+   * 删掉一则分享的文件（contents API 的 DELETE 带 sha，一个一个来，排在同步的队列里：同时提交会互相 409）。404 = 早就没了（别的设备删的）；
+   * 409 / 422（分支刚好被别的提交改了——手机上的捷径正在写、别的设备在同步——或者文件换过）：等一下、重新问它现在的 sha 再删，最多 BLOB_TRIES 次
+   * @param {import('./inbox.js').InboxFile[]} files @param {string} [label] 提交说明里写哪一则
+   */
+  function inboxDelete(files, label = '') {
+    return exclusive(async () => {
+      const cfg = inboxCfg();
+      for (const f of Array.isArray(files) ? files : []) {
+        if (!isObj(f) || !INBOX_PATH_RE.test(str(f.path))) continue;
+        if (stopped(cfg)) throw new SyncError('aborted');   // 停止同步、换了仓库：没删完，不能当成删好了
+        let sha = str(f.sha);
+        for (let i = 0; ; i++) {
+          const r = await gh(cfg, 'DELETE', pathOf(cfg, f.path), { body: { message: `删除收件匣的分享 ${label || f.name}（${device()}）`, sha } });
+          if (r.ok || r.status === 404) break;
+          if ((r.status !== 409 && r.status !== 422) || i >= BLOB_TRIES - 1) throw httpError(r);
+          await sleep(150 * 2 ** i + Math.round(Math.random() * 150));
+          const g = await gh(cfg, 'GET', pathOf(cfg, f.path), { accept: ACCEPT_OBJ });
+          if (g.status === 404) break;
+          if (!g.ok) throw httpError(g);
+          const j = await jsonOrNull(g);
+          sha = (isObj(j) && typeof j.sha === 'string' && j.sha) || sha;
+        }
+      }
+      inboxEtag = null;                              // 文件夹变了：下次列完整地问
+    });
+  }
+
+  return { syncNow, checkRepo, readRemote, idle, getBlob, kickDownloads, downloadsIdle, inboxList, inboxBytes, inboxDelete, status: () => ({ ...st }) };
 }

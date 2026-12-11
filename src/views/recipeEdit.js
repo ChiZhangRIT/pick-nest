@@ -35,6 +35,8 @@
 //   上面一条「AI 导入的，请核对」和拿不准的地方（App 被关掉、下次接着改时照样有）；食材已经按类别排好，重复的照样在那一行下面提醒（repeatedRows）；
 //   这次选的截图能挑一张当成品图（成品图那一栏「或者用导入的截图」，默认不选）。点「保存」才存，存好了贴的东西（面板里的）才清掉；
 //   「取消」照常先问，回到「食谱」页再打开面板，贴的东西都还在。记号对不上（点了「继续编辑」没换过来、旧的地址）就照平常打开
+// 第 23 步：从收件匣导入的，草稿的 ai 里还记着那一则分享的 id（share）：点「保存」存好了才让收件匣删掉它（ctx.inbox.drop；没网的话记在本机，下次同步再删），
+//   「取消」、放弃了它就还在收件匣里。记在草稿里：App 在后台被关掉、下次接着改再保存，照样删
 import { h, icon, keepUnderFinger } from '../ui/dom.js';
 import { t } from '../i18n.js';
 import { field, showErr, onEnter } from '../ui/form.js';
@@ -48,6 +50,7 @@ import { photoEditor, autoCropPhoto, canvasKit } from '../ui/photoEditor.js';
 import { importShots, clearImport } from '../ui/aiImport.js';
 import { collatorFor } from '../core/group.js';
 import { isObj } from '../core/util.js';
+import { isShareId } from '../core/inbox.js';
 import { pasteSheet } from '../ui/pasteIngredients.js';
 import { nameSheet } from '../ui/nameSheet.js';
 import { estimateRecipe, usableEstimate } from '../core/estimate.js';
@@ -92,11 +95,14 @@ export function handOff(w, ai) {
 export function hasNewDraft(storage = defaultStorage()) {
   try { const d = storage && JSON.parse(storage.getItem(DRAFT_PREFIX + 'new') || 'null'); return isObj(d) && isObj(d.w) && Array.isArray(d.w.ings); } catch (e) { return false; }
 }
-/** 草稿里记着的 AI 导入的说明：拿不准的地方（最多 10 条字）、没放进来的食材有几样、是哪一次导入的（id：截图按它拿、保存了按它清）；不是 AI 导入的 → null @param {any} a */
+/**
+ * 草稿里记着的 AI 导入的说明：拿不准的地方（最多 10 条字）、没放进来的食材有几样、是哪一次导入的（id：截图按它拿、保存了按它清）、
+ * 从收件匣的哪一则来的（share，第 23 步：保存了删它；不是收件匣来的没有这个字段）；不是 AI 导入的 → null @param {any} a
+ */
 function aiInfoOf(a) {
   if (!isObj(a)) return null;
   return { warnings: Array.isArray(a.warnings) ? a.warnings.filter(x => typeof x === 'string' && x.trim()).slice(0, 10) : [], more: Number.isInteger(a.more) && a.more > 0 ? a.more : 0,
-    id: typeof a.id === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(a.id) ? a.id : '' };
+    id: typeof a.id === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(a.id) ? a.id : '', ...(isShareId(a.share) ? { share: a.share } : {}) };
 }
 
 /** 本机另存的编辑食谱草稿里用着的图（sha）：放弃这一页时不能删掉别的草稿里刚加的那张 @param {any} storage */
@@ -676,6 +682,8 @@ export function render(main, params, ctx, deps = {}) {
     dropDraft();
     sweep();                            // 换掉了的、加了又删掉的（存好的那张有食谱用着，不删）
     if (aiInfo) clearImport(aiInfo.id);  // AI 导入的存好了：面板里贴的还是那一次的（之后没改过）就不用再留着
+    // 收件匣来的存好了：那一则分享删掉（本机先记着、马上不再列；仓库里的文件马上删，没网就下次同步再删）
+    if (aiInfo && aiInfo.share && ctx.inbox) ctx.inbox.drop(aiInfo.share);
     ctx.guard(null);
     if (!target) ctx.navigate('/r/' + encodeURIComponent(res.id), { replace: true });
     else ctx.back(backTo);

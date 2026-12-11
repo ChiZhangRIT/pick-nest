@@ -14,6 +14,9 @@
 // 第 17 步：右上角「新建食谱」左边「AI 导入」（ui/aiImport.js 的面板；没食谱时也有）。识别好了打开新建食谱的编辑页（views/recipeEdit.js 的 handOff：
 // 地址带一次性的记号，编辑页自己拿、自己另存成草稿），什么也不自动保存；发之前面板先问：已经有一份没保存的新食谱（会被换掉），
 // 或者双栏右栏开着的编辑页改了没保存（会被放弃）。问过、说了换掉的，换页时不再问一遍（ctx.navigate 的 discard）。
+// 第 23 步：收件匣有分享时，大标题下面一行「收件箱 · 3 条分享」（ctx.inbox：开着同步、捷径写进仓库 inbox/ 的；没有就不画），点开收件匣的面板（ui/inbox.js），
+// 那里点「AI 导入」打开同一个 AI 导入的面板（from：那一则的字、链接、图）。这一页开着时听 'inbox'：app 在一轮同步成功以后才去列（有人在看才列），
+// 刚打开这一页也列一次（20 秒内列过的不再列）；收件匣变了只换这一行。
 import { h, icon, linkTo, topBar } from '../ui/dom.js';
 import { t, listJoin } from '../i18n.js';
 import { searchRecipes, recipeName, recipeTags, recipeTagLabels, usedTags, tagLabel, tagId } from '../core/recipes.js';
@@ -27,6 +30,7 @@ import { photoPool } from '../ui/photo.js';
 import { tagSheet } from '../ui/tagSheet.js';
 import { aiImportSheet } from '../ui/aiImport.js';
 import { handOff, hasNewDraft } from './recipeEdit.js';
+import { inboxSheet } from '../ui/inbox.js';
 
 /** q：搜索词；tags：按标签筛选选了的（组 → tagId 的集合） */
 const ui = { q: '', tags: { cuisine: new Set(), style: new Set() } };
@@ -134,9 +138,11 @@ export function render(main, params, ctx, deps = {}) {
     if (el) el.focus({ preventScroll: true });
   }
 
-  function openAi() {
+  /** @param {any} [from] 收件匣里的一则分享（第 23 步） */
+  function openAi(from = null) {
     const editingNew = () => !!ctx.route && ctx.route.name === 'recipeEdit' && ctx.route.sub === 'new';
     aiImportSheet(ctx, {
+      from,
       // 发之前先问（面板里）：双栏右栏开着的编辑页改了没保存（ctx.guarded：换页时会问的那种）——是新建食谱的就是要换掉的那份草稿，
       // 是改一道食谱的就是要放弃的修改；不然看本机另存的新食谱草稿
       pending: () => {
@@ -147,6 +153,26 @@ export function render(main, params, ctx, deps = {}) {
       onDraft: (w, ai, agreed) => ctx.navigate('/r/new?ai=' + handOff(w, ai), agreed ? { discard: true } : {}),
       deps: deps.ai || {},
     });
+  }
+
+  // ---------- 收件匣（第 23 步） ----------
+  // 一行按钮：有分享时才显示（没开同步、没设快捷指令、都删完了：整行不画，不占地方）
+  const inboxText = h('span.rcp-inbox-text');
+  const inboxBtn = h('button.group-row.go.rcp-inbox', { type: 'button', dataset: { fid: 'rcp-inbox' }, onclick: () => openInbox() }, icon('inbox'), inboxText);
+  const inboxRow = h('div.group.rcp-inbox-wrap', { hidden: true }, inboxBtn);
+  /** @type {ReturnType<typeof inboxSheet> | null} */
+  let inbox = null;
+  function drawInbox() {
+    const st = ctx.inbox ? ctx.inbox.status() : null;
+    const n = st && st.on ? st.shares.length : 0;
+    inboxRow.hidden = !n;
+    if (!n) return;
+    inboxText.textContent = t('inbox.line', { n });
+    inboxBtn.setAttribute('aria-label', t('inbox.lineLabel', { n }));
+  }
+  function openInbox() {
+    if (!ctx.inbox) return;
+    inbox = inboxSheet(ctx, { onImport: (from) => openAi(from) });
   }
 
   // ⌘N（别的系统 Ctrl+N）= 新建食谱；面板开着、正在别的输入框里打字时不管（和清单页的 ⌘N 一样）
@@ -167,10 +193,17 @@ export function render(main, params, ctx, deps = {}) {
         h('a.tb-btn.rcp-new', { href: '#/r/new', 'aria-label': t('rcp.new'), onclick: newRecipe, dataset: { fid: 'rcp-new' } }, icon('plus'), h('span.tb-label', null, t('rcp.new'))))),
     h('header.page-head', null,
       h('h1.lt', null, t('nav.recipes')),
+      inboxRow,
       h('div.add-wrap.rcp-search-wrap', null, icon('search', { cls: 'add-ic' }), input),
       filterEl, toolsEl),
     found, body);
   drawBody();
+  drawInbox();
+  if (ctx.inbox) {
+    // 听着 'inbox'（app 看有没有人在听，决定一轮同步以后要不要去列）；刚打开这一页列一次（20 秒内列过的不列）
+    ctx.on('inbox', () => drawInbox());
+    ctx.inbox.refresh();
+  }
   return {
     onChange() {
       const a = document.activeElement, fid = a && a.dataset && main.contains(a) ? a.dataset.fid : null;
@@ -179,6 +212,6 @@ export function render(main, params, ctx, deps = {}) {
       // 重画了（食谱真的变了）：焦点放回原来那个控件（卡片、购物车、筛选的标签）
       if (fid && !main.contains(a)) { const el = main.querySelector(`[data-fid="${fid}"]`); if (el) el.focus({ preventScroll: true }); }
     },
-    cleanup: () => { document.removeEventListener('keydown', onShortcut); photos.revoke(); },
+    cleanup: () => { document.removeEventListener('keydown', onShortcut); photos.revoke(); if (inbox && inbox.isOpen()) inbox.close(); },
   };
 }

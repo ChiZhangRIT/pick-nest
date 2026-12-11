@@ -1414,3 +1414,81 @@ body .recovery-screen .page { padding: 0 max(16px, env(safe-area-inset-right)) m
 .ing-alias-of-t { font-size: 17px; overflow-wrap: anywhere; }
 .ing-alias-of-cat { font-size: 13px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .ali-help { margin: -4px 2px 12px; }
+
+/* ================= 收件匣、分享到 PickNest（第 23 步） ================= */
+/* 「食谱」页大标题下面一行「收件箱 · 3 条分享 ›」：有分享时才有（没开同步、没设快捷指令都不占地方） */
+.rcp-inbox-wrap { margin: 12px -4px 0; }
+.rcp-inbox-wrap[hidden] { display: none; }
+.rcp-inbox { min-height: 48px; font-size: 16px; font-weight: 550; }
+.rcp-inbox .ic { flex: none; width: 22px; height: 22px; color: var(--accent-text); }
+.rcp-inbox-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* 收件匣的面板（ui/inbox.js）：上面一句说什么时候才用 AI，下面一则一张卡片（面板本身是 --card 底：卡片用细边框分开） */
+.inb-help { margin: 0 2px 12px; }
+.inb-status { margin: 0 2px 10px; }
+.inb-status:empty, .inb-err[hidden], .inb-empty[hidden], .inb-list[hidden] { display: none; }
+.inb-err { margin: 0 2px 10px; line-height: 1.5; }
+.inb-empty { padding: 16px 4px 4px; text-align: center; color: var(--ink-2); line-height: 1.6; }
+.inb-empty p + p { max-width: 24em; margin: 6px auto 0; }
+.inb-setup { margin-top: 6px; font-size: 15px; }
+.inb-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.inb-share { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); box-shadow: none; }
+.inb-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.inb-when { margin: 0; font-size: 15px; font-weight: 650; }
+.inb-host, .inb-count { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.inb-host[hidden] { display: none; }
+/* 字的开头几行：长的截成四行（全文在 AI 导入的面板里看）；分享出来的一大串链接、没有空格的长词也要折开 */
+.inb-text { margin: 0; color: var(--ink-2); font-size: 14.5px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+.inb-text.muted { color: var(--muted); }
+.inb-shots { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.inb-shot { display: flex; align-items: center; justify-content: center; width: 54px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--fill); color: var(--faint); }
+.inb-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.inb-shot .ic { width: 20px; height: 20px; }
+.inb-more { align-self: center; padding: 0 4px; color: var(--muted); font-size: 13px; }
+.inb-skip, .inb-card-err, .inb-fresh { margin: 0 2px; }
+/* 照片被捷径当成了文字：图没传上来，去看第 6 步 */
+.inb-hint { padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--ink-2); font-size: 13.5px; line-height: 1.5; }
+.inb-hint[hidden] { display: none; }
+.inb-hint p { margin: 0; }
+.inb-hint-go { padding: 4px 0; font-size: 14px; }
+.inb-card-err[hidden] { display: none; }
+.inb-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.inb-ai .ic { width: 16px; height: 16px; }
+.inb-ai[aria-busy="true"] { opacity: .6; }
+/* AI 导入的面板最上面「来自收件箱的分享（今天 9:30）」：保存了才删、截掉了什么 */
+.ai-from { margin: 0 0 14px; padding: 10px 14px; border: 0; box-shadow: none; background: var(--accent-soft); color: var(--ink-2); font-size: 14px; line-height: 1.55; }
+.ai-from b { color: var(--accent-text); font-size: 15px; font-weight: 650; }
+.ai-from p { margin: 2px 0 0; }
+.ai-from .ai-from-note { color: var(--warn); }
+.ai-from[hidden] { display: none; }
+/* 设置 → 分享到 PickNest（views/share.js）：说明、仓库、检查收件匣、三步、要复制的几段字 */
+.shr .shr-lead { margin-top: 16px; }
+.shr .shr-lead + .shr-lead { margin-top: 8px; }
+.shr-repo { margin: 12px 4px 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.shr-nosync { margin-top: 14px; }
+.shr-nosync p { margin: 0 0 10px; line-height: 1.6; }
+.shr-sec { margin-top: 20px; }
+.shr-sec > .group-h { margin-top: 0; }
+.shr-check-card > * + * { margin-top: 10px; }
+.shr-check-out:empty { display: none; }
+.shr-check-out > * + * { margin-top: 6px; }
+.shr-shares { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.shr-open { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 2px; font-size: 14px; }
+/* inbox/ 里认不出名字的文件：说可能是哪儿写错了（琥珀色的底：要去改捷径） */
+.shr-stray { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--ink-2); line-height: 1.55; }
+.shr-stray > .small { margin: 0; color: var(--warn); font-weight: 600; }
+.shr-steps p { margin: 0; }
+.shr-sub { margin: 6px 0 0; padding-left: 1.1em; }
+.shr-sub li + li { margin-top: 6px; }
+.shr-why { margin: 0 0 10px; color: var(--ink-2); line-height: 1.6; }
+.shr-note { margin: 0 0 6px; line-height: 1.5; }
+/* 要复制的一段：上面一行说是什么，下面等宽字 + 「复制」；网址长，折开（不横着滚） */
+.shr-copy { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--fill); }
+.shr-copy-label { display: block; color: var(--muted); font-size: 12.5px; }
+.shr-copy-line { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.shr-copy-val { flex: 1; min-width: 0; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+.shr-ph { color: var(--muted); font-family: var(--sans); font-size: 12.5px; }
+/* 「Bearer 」后面那个是捷径里的变量：照快捷指令里变量的样子画成一个小块 */
+.shr-var { display: inline-block; padding: 0 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font-family: var(--sans); font-size: 12.5px; font-weight: 600; }
+.shr-copy-btn { flex: none; gap: 4px; }
+.shr-copy-btn .ic { width: 15px; height: 15px; }

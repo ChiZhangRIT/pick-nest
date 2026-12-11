@@ -138,6 +138,16 @@ function tidyUrl(raw, keepHash) {
     return u.toString();
   } catch (e) { return ''; }
 }
+/**
+ * 一段字里所有的 http(s) 链接（和 cleanUrl 一样整理：去掉 #…、末尾的标点；打不开的不算）。
+ * 收件匣（第 23 步，core/inbox.js）用：分享出来的文字里同一个链接常常又单独来一行（小红书给一段字、再给一个链接）
+ * @param {unknown} s @returns {string[]}
+ */
+export function linksIn(s) {
+  const out = [];
+  for (const m of String(s || '').matchAll(new RegExp(URL_RE.source, 'gi'))) { const u = tidyUrl(m[0], false); if (u) out.push(u); }
+  return out;
+}
 /** 链接显示成什么：去掉 https://、www.、末尾的 /，中文照中文写（不是一串 %E4…） @param {string} href */
 function linkLabel(href) {
   const s = href.replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/$/, '');

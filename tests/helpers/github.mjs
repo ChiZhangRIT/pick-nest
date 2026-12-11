@@ -3,6 +3,9 @@
 // 422（文件已经有了却没给 sha）、带 sha 却没有文件 → 404、超过 gh.big 字节只给 sha 不给内容（要 raw 才给原文））；
 // gh.faults 让某个请求出错一次（断网、某个状态码、带响应头），gh.onPut 在 PUT 落地之前插一手（模拟上传期间别的设备、本机又改了）。
 // 成品图（第 12 步）也走 contents API：images/<sha256>.jpg 和 picknest.json 一样存在 gh.files 里，raw 格式给原文（arrayBuffer）。
+// 收件匣（第 23 步）：GET 一个文件夹（inbox）列出下面的文件（数组，带 ETag / 304；没有文件 = 404）；DELETE 带 sha 删一个文件
+// （没有 → 404、没给 sha → 422、sha 不对 → 409）；gh.share(id, { text, images }) 照捷径的样子写一则分享。
+// gh.branchLock（毫秒）：每个写（PUT、DELETE）都要这么久才落地，期间又来一个写就 409（像 GitHub 上同一个分支同时进两个提交），gh.n409 记着几次。
 // 认的令牌只有编出来的 github_pat_test。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -14,7 +17,7 @@ export const enc = s => new TextEncoder().encode(s);
 export const dec = b => new TextDecoder().decode(b);
 
 export function mockGitHub({ big = Infinity } = {}) {
-  const gh = { log: [], opts: [], puts: 0, n304: 0, private: true, visibility: undefined, faults: [], files: new Map(), big, onPut: null };
+  const gh = { log: [], opts: [], puts: 0, deletes: 0, n304: 0, n409: 0, branchLock: 0, writing: 0, private: true, visibility: undefined, faults: [], files: new Map(), big, onPut: null, onDelete: null };
   const res = (status, body, headers = {}) => {
     const hs = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
     const bytes = body instanceof Uint8Array ? body : null;
@@ -35,6 +38,12 @@ export function mockGitHub({ big = Infinity } = {}) {
     gh.putFile(DATA, enc(JSON.stringify({ app, v, device, savedAt: new Date().toISOString(), state: j.state })));
   };
   gh.writes = () => gh.log.filter(l => l.startsWith('PUT'));
+  /** 捷径写进来的一则分享：inbox/<id>.txt（有字的话）、inbox/<id>-<n>.jpg（images 是字节，n 从 2 起：第 1 样是字） */
+  gh.share = (id, { text = null, images = [] } = {}) => {
+    if (text != null) gh.putFile(`inbox/${id}.txt`, enc(text));
+    images.forEach((b, i) => gh.putFile(`inbox/${id}-${i + 2}.jpg`, b));
+  };
+  gh.inbox = () => [...gh.files.keys()].filter(k => k.startsWith('inbox/')).sort();
   gh.fetch = async (url, opt = {}) => {
     const method = opt.method || 'GET', h = opt.headers || {};
     const path = url.replace('https://api.github.com', '');
@@ -50,6 +59,12 @@ export function mockGitHub({ big = Infinity } = {}) {
       if (f.status) return res(f.status, { message: f.message || 'fault' }, f.headers || {});
     }
     const body = opt.body ? JSON.parse(opt.body) : null;
+    // 同一个分支上两个提交撞在一起：后到的 409（GitHub 说 "is at … but expected …"）
+    if (gh.branchLock && (method === 'PUT' || method === 'DELETE')) {
+      if (gh.writing) { gh.n409++; return res(409, { message: 'reference update failed: is at x but expected y' }); }
+      gh.writing++;
+      try { await new Promise(r => setTimeout(r, gh.branchLock)); } finally { gh.writing--; }
+    }
     if (path === '/repos/me/data') {
       if (h.Authorization !== 'Bearer github_pat_test') return res(401, { message: 'Bad credentials' });
       return res(200, { full_name: 'me/data', private: gh.private, visibility: gh.visibility ?? (gh.private ? 'private' : 'public') });
@@ -59,6 +74,14 @@ export function mockGitHub({ big = Infinity } = {}) {
     if (!cm) return res(404, {});
     const name = cm[1], file = gh.files.get(name);
     if (method === 'GET') {
+      // 文件夹：列出直接在它下面的文件（GitHub 的默认格式是数组）；ETag 跟着内容变
+      const kids = file ? [] : [...gh.files.keys()].filter(k => k.startsWith(name + '/') && !k.slice(name.length + 1).includes('/')).sort();
+      if (kids.length && h.Accept !== 'application/vnd.github.raw+json') {
+        const list = kids.map(k => ({ type: 'file', name: k.slice(name.length + 1), path: k, sha: gh.files.get(k).sha, size: gh.files.get(k).bytes.length, download_url: 'https://raw.example/' + k }));
+        const etag = `"d-${blobSha(enc(JSON.stringify(list)))}"`;
+        if (h['If-None-Match'] === etag) { gh.n304++; return res(304, null); }
+        return res(200, list, { ETag: etag });
+      }
       if (!file) return res(404, { message: 'Not Found' });
       if (h.Accept === 'application/vnd.github.raw+json') return res(200, file.bytes);
       const etag = `"e-${file.sha}"`;
@@ -79,6 +102,16 @@ export function mockGitHub({ big = Infinity } = {}) {
       gh.putFile(name, bytes);
       gh.puts++;
       return res(now ? 200 : 201, { content: { sha: gh.files.get(name).sha, size: bytes.length }, commit: { sha: 'c' + gh.puts } });
+    }
+    if (method === 'DELETE') {
+      if (gh.onDelete) { const fn = gh.onDelete; gh.onDelete = null; await fn(); }
+      const now = gh.files.get(name);
+      if (!now) return res(404, { message: 'Not Found' });
+      if (!body || !body.sha) return res(422, { message: '"sha" wasn\'t supplied.' });
+      if (body.sha !== now.sha) return res(409, { message: 'does not match' });
+      gh.files.delete(name);
+      gh.deletes++;
+      return res(200, { content: null, commit: { sha: 'd' + gh.deletes } });
     }
     return res(405, {});
   };

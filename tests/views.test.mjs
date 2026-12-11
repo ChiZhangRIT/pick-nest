@@ -102,7 +102,7 @@ test('设置：语言是第一组的下拉框（没有组名，有读屏的名�
     assert.ok(text(main.querySelector('.set-version')).includes('picknest-v7'));
     assert.ok(text(main).includes('PickNest'));
     assert.deepEqual(all(main, el => el.tag === 'a').map(a => [a.attrs.href, text(a.querySelector('.set-label'))]),
-      [['#/settings/sync', '多设备同步'], ['#/settings/stores', '商店'], ['#/settings/categories', '分类'], ['#/settings/ingredients', '食材'], ['#/settings/goals', '饮食目标'], ['#/settings/ai', 'AI 导入食谱'], ['#/settings/data', '备份与恢复'], ['#/deleted', '最近删除']]);
+      [['#/settings/sync', '多设备同步'], ['#/settings/stores', '商店'], ['#/settings/categories', '分类'], ['#/settings/ingredients', '食材'], ['#/settings/goals', '饮食目标'], ['#/settings/ai', 'AI 导入食谱'], ['#/settings/share', '分享到 PickNest'], ['#/settings/data', '备份与恢复'], ['#/deleted', '最近删除']]);
     // 同步没开：下面说是什么；数据下面说上次备份（还没备份过：琥珀色）
     assert.equal(text(secs[1].querySelector('.group-foot')), '用你自己的 GitHub 私有仓库，在 iPhone、iPad、Mac 之间同步。');
     assert.equal(text(secs[3].querySelector('.group-foot')), '还没设目标', '饮食目标下面写设了多少');
@@ -209,7 +209,7 @@ test('设置里的子页面没有的部分不画成字「null」（append 不像
     setLang('zh-Hans');
     const ctx = { state: ensureSeeds(blankState()), local: {}, lang: () => 'zh-Hans', back() {}, recoveryArchive: () => null,
       sync: { status: () => ({ on: false }) }, on: () => () => {} };
-    for (const sub of ['stores', 'categories', 'sync', 'data', 'ai']) {
+    for (const sub of ['stores', 'categories', 'sync', 'data', 'ai', 'share']) {
       const main = new Element('section');
       settings.render(main, { name: 'settings', sub }, ctx);
       assert.ok(main.children.length && !text(main).includes('null'), sub);

@@ -12,7 +12,7 @@
 //           #/recipes → recipes（「食谱」）；#/r/<recipeId> → recipe（一道食谱，id；不在了由页面自己回「食谱」）；
 //           #/r/new → recipeEdit（新建，sub 'new'；AI 导入打开的是 #/r/new?ai=<记号>，编辑页拿了结果就换回 #/r/new）；#/r/<recipeId>/edit → recipeEdit（改，id）；
 //           #/calendar（以前的 #/plan 照样认）→ plan（「日历」，第 13 步以前叫「计划」：一天 / 一周 / 一个月，计划的菜和吃了什么；新打开是今天的日视图，看法、看到哪一天哪一周页面自己记着，不放地址里）；
-//           #/settings → settings（sub null）；#/settings/stores、/categories、/sync、/data、/goals、/ai、/ingredients → settings（sub 'stores' | 'categories' | 'sync' | 'data' | 'goals' | 'ai' | 'ingredients'）；
+//           #/settings → settings（sub null）；#/settings/stores、/categories、/sync、/data、/goals、/ai、/ingredients、/share → settings（sub 'stores' | 'categories' | 'sync' | 'data' | 'goals' | 'ai' | 'ingredients' | 'share'）；
 //           #/deleted → deleted（最近删除，从设置首页「数据」那一组进去）；不认识的地址 → lists
 //           pane: 'main'（一栏）| 'list'（双栏左）| 'detail'（双栏右）；selected: 双栏时右栏正在看的清单 / 商店的 id（左栏高亮那一行）
 //   数据变了：页面返回了 onChange 就只调 onChange(info)，页面自己更新（清单页、一家店、搜索、设置 → 多设备同步这样做：输入框不能被打断，勾选的节奏要跨重画记着；
@@ -77,10 +77,17 @@
 //   ctx.photos.discard(sha) → Promise<boolean>                 删掉一张从来没上传过的（编辑页里加了又放弃的）；有没有食谱在用由页面先查
 //   ctx.photos.usage() → Promise<{ count, bytes } | null>      这台设备上存了几张、多大（设置 → 备份与恢复里写）
 //   ctx.on('photo', fn(sha))   后台下载好了一张
+// 收件匣（第 23 步：iOS 捷径把分享的链接、文字、截图写进同步仓库的 inbox/；core/inbox.js 的 createInbox，请求在 core/sync.js；不是数据，不进 state、不进备份）
+//   ctx.inbox.status()         { on（开着同步）, repo, shares（一则则分享，新的在前；本机记着要删的不在里面）, at（上次列的时刻）, loading, err }
+//   ctx.inbox.refresh({ force })  列一次 → Promise（不 force：20 秒内列过的不列）；请求太多时到 GitHub 说的时刻之前不列
+//   ctx.inbox.text(share) / ctx.inbox.image(file)  取那一则的原文 / 一张图（Blob），放在内存里，同一个文件只下载一次
+//   ctx.inbox.drop(id, { delay }) / ctx.inbox.undrop(id)   要删（马上不列、记在本机 picknest.local 的 inboxGone；delay 以后真的删）/ 撤销
+//   ctx.on('inbox', fn(status))  收件匣变了（开始列、列好了、删了、撤销了）。有页面在听（「食谱」页）时，app 在每一轮同步成功以后列一次；
+//                              没人听就不列（不白发请求），只把记着要删的删掉
 // 界面
 //   ctx.t(key, vars)、ctx.lang()、ctx.setLang(l)、ctx.setTheme('auto'|'light'|'dark')、ctx.theme()（当前生效的 'light'|'dark'）
 //   ctx.toast(msg, { ms, action: { label, run } })、ctx.sheet(content, opts)、ctx.confirm(opts) → Promise<boolean>（见 ui/dom.js）
-//   ctx.on(event, fn)          'change'(info) | 'sync'(status) | 'layout'(layout) | 'theme'(theme) | 'update' | 'photo'(sha)；返回取消函数，页面清理时自动取消
+//   ctx.on(event, fn)          'change'(info) | 'sync'(status) | 'layout'(layout) | 'theme'(theme) | 'update' | 'photo'(sha) | 'inbox'(status)；返回取消函数，页面清理时自动取消
 //   ctx.onChange(fn)           = ctx.on('change', fn)
 //   ctx.build                  当前版本（src/version.js，和 sw.js 的 CACHE 一样）
 //   ctx.updateReady()          新版本下载好了、等着下次打开（设置 → 关于里说一声）；ctx.on('update', fn) 下载好的时候
@@ -94,6 +101,7 @@ import { stamp, deletedRecord, restoredRecord, setSetting, normalizeRecord, newI
 import { liveList } from './core/items.js';
 import { isObj, own, safeKey, debounce } from './core/util.js';
 import { createSync, platformDevice } from './core/sync.js';
+import { createInbox } from './core/inbox.js';
 import { blobStore } from './core/blobStore.js';
 import { t, setLang, getLang, guessLang, LANGS } from './i18n.js';
 import { h, $, icon, toast, sheet, confirmDialog, download, topBar, revealOnTab } from './ui/dom.js';
@@ -114,7 +122,7 @@ import * as plan from './views/plan.js';
 import { liveRecipe, recipeName } from './core/recipes.js';
 
 const VIEWS = { lists, list, stores, store, search, recipes, recipe, recipeEdit, plan, settings, deleted };
-const SETTINGS_SUBS = ['stores', 'categories', 'sync', 'data', 'goals', 'ai', 'ingredients'];
+const SETTINGS_SUBS = ['stores', 'categories', 'sync', 'data', 'goals', 'ai', 'ingredients', 'share'];
 const THEME_COLOR = { light: '#f6f5f0', dark: '#121412' };          // 和 styles.css 的 --bg 一样：状态栏和页面连成一片
 const ID_PREFIX = { lists: 'l_', items: 'i_', stores: 's_', categories: 'c_', memory: 'm_', recipes: 'r_', plan: 'p_', foods: 'f_', log: 'e_' };
 
@@ -243,7 +251,7 @@ function back(fallback = '/') {
 }
 // 返回按钮写真的会回到的那一页：有上一页时 back() 是后退，从「商店」点「管理商店」、从首页的同步标签进来的，回到的不是「设置」。
 // 子页面的名字和设置首页那一行一样（「多设备同步」「备份与恢复」）
-const SUB_TITLE = { stores: 'set.stores', categories: 'set.categories', sync: 'set.sync', data: 'set.data', goals: 'log.goals', ai: 'ai.title', ingredients: 'ing.title' };
+const SUB_TITLE = { stores: 'set.stores', categories: 'set.categories', sync: 'set.sync', data: 'set.data', goals: 'log.goals', ai: 'ai.title', ingredients: 'ing.title', share: 'share.title' };
 function pageTitle(r) {
   if (r.name === 'lists') return t('nav.lists');
   if (r.name === 'stores') return t('nav.stores');
@@ -341,6 +349,17 @@ function syncStatus() {
     offline: !!(c && c.offline), dirty: !!(c && c.dirty), tokenExp: (c && c.tokenExp) || null,
     uploading: !!b.uploading, downloading: !!b.downloading, pendingUp: b.pendingUp || 0, pendingDown: b.pendingDown || 0, blobErr: b.blobErr || null };
 }
+// 收件匣（第 23 步）：只在开着同步、本机数据没问题时有；同步那边碰到的请求太多（rate）也算，到时刻之前不列
+const inbox = createInbox({
+  remote: syncer,
+  repo: () => (L().sync && !state.storageIssue() ? L().sync.repo : null),
+  getLocal: L,
+  setLocal: (patch) => state.setLocal(patch),
+  rateUntil: () => { const c = L().sync; return c && c.err && c.err.code === 'rate' ? Number(c.err.vars && c.err.vars.until) || 0 : 0; },
+  onChange: (st) => emit('inbox', st),
+});
+/** 有页面在看收件匣（「食谱」页听着 'inbox'）：一轮同步以后才去列 */
+const inboxWatched = () => !!(bus.get('inbox') && bus.get('inbox').size);
 function renderSyncBadges() {
   const st = syncStatus(), lang = getLang();
   for (const el of document.querySelectorAll('.sync-badge')) el.replaceWith(syncBadge(st, lang, { link: el.tagName === 'A' }));
@@ -352,6 +371,8 @@ const syncApi = {
     lastSyncTry = Date.now();
     const p = syncer.syncNow(opts);
     syncChanged();
+    // 一轮成功以后（切到后台的直接上传不算）：收件匣记着要删的删掉，有页面在看就列一次
+    p.then((r) => { if (r && r.ok && !r.skipped && !(opts && opts.pushFirst)) inbox.afterSync({ watched: inboxWatched() }); }, () => {});
     return p.finally(syncChanged);
   },
   connect({ repo, token, tokenExp = null }) {
@@ -359,7 +380,7 @@ const syncApi = {
     syncChanged();
     return syncApi.now();
   },
-  stop() { syncSoon.cancel(); state.setLocal({ sync: null }); syncChanged(); },
+  stop() { syncSoon.cancel(); state.setLocal({ sync: null }); syncChanged(); emit('inbox', inbox.status()); },
   checkRepo: (repo, token) => syncer.checkRepo(repo, token),
   status: syncStatus,
 };
@@ -451,6 +472,7 @@ const ctx = {
     discard: (sha) => blobStore.deleteBlob(sha).catch(() => false),
     usage: () => blobStore.usage().catch(() => null),
   },
+  inbox,
 };
 
 // ---------- 外壳 ----------
@@ -729,4 +751,4 @@ track(currentHash);
 render();
 autoSync();
 checkUpdate();
-window.__picknest = { state, ctx, syncer, mounted, get current() { return mounted.detail || mounted.main || null; }, get S() { return S(); } };   // 方便在浏览器控制台里查看；boot.js 的看门狗也靠它判断启动好了
+window.__picknest = { state, ctx, syncer, inbox, mounted, get current() { return mounted.detail || mounted.main || null; }, get S() { return S(); } };   // 方便在浏览器控制台里查看；boot.js 的看门狗也靠它判断启动好了
