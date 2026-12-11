@@ -35,6 +35,7 @@
 //   上面一条「AI 导入的，请核对」和拿不准的地方（App 被关掉、下次接着改时照样有）；食材已经按类别排好，重复的照样在那一行下面提醒（repeatedRows）；
 //   这次选的截图能挑一张当成品图（成品图那一栏「或者用导入的截图」，默认不选）。点「保存」才存，存好了贴的东西（面板里的）才清掉；
 //   「取消」照常先问，回到「食谱」页再打开面板，贴的东西都还在。记号对不上（点了「继续编辑」没换过来、旧的地址）就照平常打开
+//   第 24 步：视频导入抽出来的画面和截图在同一排，一样能挑一张当成品图（一样自动裁成 4:3）
 // 第 23 步：从收件匣导入的，草稿的 ai 里还记着那一则分享的 id（share）：点「保存」存好了才让收件匣删掉它（ctx.inbox.drop；没网的话记在本机，下次同步再删），
 //   「取消」、放弃了它就还在收件匣里。记在草稿里：App 在后台被关掉、下次接着改再保存，照样删
 import { h, icon, keepUnderFinger } from '../ui/dom.js';
@@ -48,6 +49,7 @@ import { photoInUse, photoShas } from '../core/photo.js';
 import { photoPool, encodePhoto, PhotoError, blobUrls } from '../ui/photo.js';
 import { photoEditor, autoCropPhoto, canvasKit } from '../ui/photoEditor.js';
 import { importShots, clearImport } from '../ui/aiImport.js';
+import { fmtClock } from '../core/aiImport.js';
 import { collatorFor } from '../core/group.js';
 import { isObj } from '../core/util.js';
 import { isShareId } from '../core/inbox.js';
@@ -207,6 +209,11 @@ export function render(main, params, ctx, deps = {}) {
   // AI 导入的截图（这次打开 App 期间、就是做出这份草稿的那一次导入发的；App 被关掉过、后来又导入了别的就没有）：能挑一张当成品图，默认不选
   const shots = aiInfo ? importShots(aiInfo.id) : [];
   const shotUrls = blobUrls();
+  // 第 24 步：视频里抽出来的画面也在这一排（带着 at：视频里的第几秒）。读屏念「用视频 0:12 的画面」，截图照旧按第几张数（只数截图）
+  const frameN = shots.filter(sh => sh.at != null).length;
+  const shotsLead = () => (!frameN ? 'ai.useShot' : frameN === shots.length ? 'ai.useFrame' : 'ai.useShotAny');
+  const shotNo = new Map(shots.filter(sh => sh.at == null).map((sh, i) => [sh, i + 1]));
+  const shotLabel = (sh) => (sh.at != null ? t('ai.useFrameN', { time: fmtClock(sh.at) }) : t('ai.useShotN', { n: shotNo.get(sh) }));
   /** @type {Promise<boolean> | null} */
   let photoJob = null;                // 正在处理的那张（保存时先等它：不然存下的是没有这张图的食谱，处理好的图也被当成没用的删掉）
   const photoIn = h('input', { type: 'file', accept: 'image/*', hidden: true, dataset: { fid: 're-photo-file' },
@@ -221,9 +228,11 @@ export function render(main, params, ctx, deps = {}) {
     if (!p) {
       photoBox.replaceChildren(...[
         h('button.btn.re-photo-add', { type: 'button', disabled: photoBusy, dataset: { fid: 're-photo-add' }, onclick: () => photoIn.click() }, icon('photo'), t('rcp.photo.add')),
-        shots.length ? h('div.re-ai-shots', null, h('p.small.muted', null, t('ai.useShot')),
-          h('div.re-ai-shot-row', null, shots.map((sh, i) => h('button.re-ai-shot', { type: 'button', disabled: photoBusy, 'aria-label': t('ai.useShotN', { n: i + 1 }), dataset: { fid: 're-ai-shot-' + sh.id },
-            onclick: () => { if (!photoBusy) { photoJob = processPhoto(null, sh); } } }, h('img', { src: shotUrls.url(sh.blob), alt: '', width: sh.w, height: sh.h, decoding: 'async' }))))) : null,
+        shots.length ? h('div.re-ai-shots', null, h('p.small.muted', null, t(shotsLead())),
+          h('div.re-ai-shot-row', null, shots.map((sh) => h('button.re-ai-shot', { type: 'button', disabled: photoBusy, 'aria-label': shotLabel(sh), dataset: { fid: 're-ai-shot-' + sh.id },
+            onclick: () => { if (!photoBusy) { photoJob = processPhoto(null, sh); } } }, h('img', { src: shotUrls.url(sh.blob), alt: '', width: sh.w, height: sh.h, decoding: 'async' }),
+            // 视频的画面左下角写着它在视频里的时间（和截图分得开；读屏念按钮的名字，里面有时间）
+            sh.at != null ? h('span.re-ai-shot-time', { 'aria-hidden': 'true' }, fmtClock(sh.at)) : null)))) : null,
         status, err, photoIn].filter(Boolean));
       return;
     }

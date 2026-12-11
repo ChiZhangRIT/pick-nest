@@ -346,7 +346,7 @@ test('AI 导入：停下、超时、离线、key 不对、不是食谱都说一�
     const errText = () => text(byCls(sh.el, 'ai-err'));
     // 什么都没给
     await fid(sh.el, 'ai-go').click();
-    assert.equal(errText(), '贴一段文字、选一张截图或者贴一个链接。');
+    assert.equal(errText(), '贴一段文字、选截图或视频，或者贴一个链接。');
     assert.equal(f.calls.length, 0);
     await type(fid(sh.el, 'ai-text'), '番茄炒蛋：番茄 2 个、鸡蛋 3 个');
     await type(fid(sh.el, 'ai-url'), 'example.com/x');

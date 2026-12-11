@@ -313,7 +313,27 @@
   - 规则 `core/inbox.js`（`sharesFrom`、`shareTime`、`cleanShareText`、`importInput`、`goneIds` / `gonePatch`、`createInbox`），请求 `core/sync.js`（`inboxList` / `inboxBytes` / `inboxDelete`），`app.js` 的 `ctx.inbox` 和 `'inbox'` 事件；`aiImport.js` 多了 `linksIn`
   - 审查以后改的（2026-12-11）：「如果」加「照片媒体」、照片当成文字时卡片上提醒；每次上传后查有没有存上；令牌放进捷径的第一个「文字」（去掉 Bearer 的复制）；先缩小再转 JPEG、先传文字再传图、还在传的先不让导入；DELETE 排进同步的队列；认不出的文件名在「检查收件匣」里提醒；一张坏图不挡住整则；缩略图滚到看得见才下、一次两张、像素太多的不显示、删了放掉缓存；「清空」以后不删那一则；删不掉的越隔越久再试；路径只收分享的两种名字；民国、佛历的年份；读屏的按钮名字带上字的开头；`inboxGone` 记着仓库
   - 测试：`tests/inbox.test.mjs`（认文件、分组、按时刻排、后到的图并进来、认不出的名字、民国 / 佛历、还在传、上限、像素太多、整理文字、挑链接、交给 AI 的输入、本机记着要删的；假 GitHub 上的列 / 取 / 删：404、ETag 304、409 重试、大小 / sha / JPEG / 路径的检查、请求太多、断网、经典令牌不发、删不掉越隔越久、和一轮同步排队不撞 409（假 GitHub 的分支锁））、`tests/inboxView.test.mjs`（「食谱」页那一行、面板、AI 导入预填和假的 OpenAI、保存了才删、取消不删、「清空」以后不删、一张坏图跳过、照片当成文字和还在传的提醒、删除和撤销、设置页写仓库不写令牌、复制、认不出的文件名、三种语言）、`tests/inboxApp.test.mjs`（整个 App：只在「食谱」页开着时同步以后列、记着要删的同步以后删、切到后台的上传不碰收件箱、停止同步以后不列）
-- [ ] **第 24 步 视频导入**：在 App 里从「照片」选一段做菜视频，抽几帧 + OpenAI 把旁白转成文字，交给第 17 步的 AI 导入提取食材**和**做法（OpenAI 不能直接看视频）；收件箱里分享来的抖音、小红书视频链接以后也许能接上
+- [x] **第 24 步 视频导入**（2026-12-11 用户提的：「导入视频时不只导入食材，还要导入基本的做法」）
+  - 用户定的：视频在 App 里从「照片」「文件」选（先把抖音、小红书的视频存到「照片」；分享菜单不收视频）；旁白用 OpenAI 转成文字，和视频里抽出来的画面一起交给 AI，认出食材、用量和**按先后的做法**
+  - 面板（`ui/aiImport.js`，第 17 步的那一个，不另做）：截图下面「视频」一栏「选视频」（`accept=video/*`）。选好了先在本机读一下：小封面、名字、时长 · 大小、「换一个」「去掉」；读不出来、超过 15 分钟、超过 2 GB 的当场说、不收；没有音轨、声音是网页里读不了的格式（不是 AAC、又超过 30 MB）的写「只看画面」。发送说明多一句「旁白用 gpt-4o-mini-transcribe 转成文字」。能和文字、截图、链接一起（有视频时链接只是补充）
+  - 「开始识别」（离线不开始、没 key 照第 17 步）一步步来，进度那一行写着哪一步，「停下」哪一步都停：读画面 n/n（`frameTimes` 的时刻，`<video>` 跳过去画到 canvas，`dedupeFrames` 去掉黑场和差不多一样的）→ 读声音（MP4 / MOV 里的 AAC 自己拆：只读声音那几帧、拼成 ADTS 一段段交给 `decodeAudioData`，成 16 kHz 单声道；解出来比应有的短的说一句）→ 旁白转文字（`speechParts` 每 2 分钟一段、切在最安静的地方、静音的不发，`encodeWav`，`POST /v1/audio/transcriptions`，最多 2 段同时，超时按大小算）→ 整理食谱（`importRecipe` 的 `video`：同一个请求、同一个 Schema）。画面一张也读不出来：说清楚（换成 MP4、或者截图），不发；声音解不出来、没音轨、旁白没转成：照样整理，结果最上面那一条里先说一句
+  - 结果照常进编辑页；抽出来的画面（长边 1600）和截图一起「或者用视频里的画面」，挑一张当成品图（一样自动裁成 4:3）；那一排改成横着滑（截图加画面能有二十来张）
+  - 什么都不存：视频文件不发、不存（选的那个只在这次打开 App 期间记着引用）；画面、声音、转出来的字只在这一次导入期间在内存里。设置 → AI 导入「会发什么」写了视频发什么、大概多少钱、最长 15 分钟，受限的 key 要多开 Model capabilities 的 Write
+  - CSP 加 `media-src 'self' blob:`（选的视频用 object URL 放进 `<video>`）
+  - 做的时候定的（理由见下面「已定的决定」）：画面最多 16 张、最密 3 秒一张；给 AI 的画面长边 1024、`detail: 'high'`；语音转文字用 `gpt-4o-mini-transcribe`（用不了换 `whisper-1`）、2 分钟一段、不指定语言、提示用界面语言；`audioTracks` 知道没有音轨的不读；整段只是一句片尾字幕（「字幕由 Amara.org 社区提供」）的当没说话；在 macOS 的 WKWebView 里拿编出来的 12 秒视频（H.264 + AAC，带字幕和合成的旁白）试真的读视频时发现：不播一下第一张画出来是空的、刚打开就跳到同一个镜头里时有时也交不出那一帧，所以先 `play()` 再 `pause()`、画出来是一样一个颜色的往后挪一点再跳；页面看不见（窗口在屏幕外、屏幕关了）时 `<video>` 完全不出画面、跳不过去，所以看不见时等回来再接着读（`whenVisible`），跳到一半被切走的那一张回来重跳，不算「格式不支持」
+  - 做法：`core/aiVideo.js`（`frameTimes`、`lumaOf` / `frameDiff` / `sameFrame` / `isBlank` / `dedupeFrames`、`downmix` / `resample` / `rms` / `speechParts` / `encodeWav`、`videoProblem` / `audioSkip` / `narrationNote`、`transcriptionForm` / `parseTranscription` / `transcribeNarration`、`untilAbort`）；`core/aiImport.js` 的 `buildRequest` / `instructionsFor` / `linkMode` / `checkInput` / `importRecipe` 多一个 `video`，`fmtClock`、`AI_VIDEO_FRAMES`、`AI_FRAME_DETAIL`、`AI_NARRATION_MAX`，`errorMessage` 收 `vars.n`；`ui/video.js` 的 `videoKit`（`supported` / `probe` / `frames` / `audio`）；`ui/aiImport.js` 的视频一栏、`readVideo`、`setStage`；`views/recipeEdit.js` 的画面按钮；`ui/dom.js` 的 `video` 图标；文案 `ai.video*`、`ai.stage.*`、`ai.video.*`、`ai.err.videoUnread` / `videoLong` / `sttScope` / `sttTimeout`、`ai.useFrame*`、`ai.privacyVideo`
+  - 测试：`tests/aiVideo.test.mjs`（抽哪几个时刻、灰度和去重（噪点、嘴动、换了一行字幕、黑场、慢慢移）、声道和采样率、WAV 的头和样本、切段（安静的地方、静音的段、太短）、能不能用、声音要不要读、写哪一句；语音转文字的 multipart、key 只在头里、返回的检查和凭空的片尾字幕、几段同时的先后、型号换 whisper-1、哪些错整个停下、停下、离线；交给 AI 的旁白和画面带时间、detail high、16 张上限、规矩、有视频时链接是补充）、`tests/aiVideoView.test.mjs`（假的 videoKit 和 OpenAI：选视频的卡片、读不出来 / 太长当场说、换一个读不出来不动原来的、「清空」；每一步的进度、请求里的旁白和画面、编辑页挑一张画面当成品图（裁成 4:3）、什么都不存、保存了清掉；读画面、转旁白时停下；离线不开始；画面读不出来不发；没有语音转文字的权限；声音读不出来、没音轨、型号换 whisper-1、OpenAI 出错、只有音乐时的那一句；和文字、链接一起；三种语言；不支持的浏览器没有这一栏；设置页「会发什么」）、`tests/sw.test.mjs`（`media-src`）
+  - 审查以后改的（2026-12-11，在 macOS 的 WebKit 里拿真的文件查出来的）：
+    - **声音不再整个交给 `decodeAudioData`**：WebKit 不认 QuickTime（ftyp `qt  `，「照片」给的 .MOV 多半是）、整个 reject；大文件它不报错、只解前 32 MiB 左右（74 MB 的 15 分钟只回来 401 秒，285 MB 的 103.6 秒）。现在自己拆 MP4 / MOV（`core/mp4.js`：`findMoov` / `parseAudioTrack` / `parseAsc` / `sampleGroups` / `readWindows` / `adtsHeader` / `toAdts`，`core/aiVideo.js` 的 `readAac`）：只 slice 声音那几帧、每帧加 ADTS 头、约 2 分钟一段解；不是 AAC、拆不开的退回整个解（只限 30 MB 以内，QuickTime 的 ftyp 改成 mp42：`asMp4`），再大的只看画面。解出来的长度一律和应有的比（`audioShortfall`），短了说「旁白只读出了前 x」。300 MB 的上限去掉了，文件只限 2 GB（`videoBig`）
+    - 一次只解一个视频的声音（排队，上一次停下了还在解的那一段解完了才开始）；停下了不再读下一块、不再解下一段
+    - 跳过去交了上一帧（一个字节都不差，4 次里有 3 次）：和空的一样挪一点再跳（`identicalFrames`）；比较用的小灰度图一步步缩（1600 一下画成 32，Safari 只挑几个点）
+    - 再点「开始识别」不再花两遍钱：画面、解好的声音、转好的那几段记在这一段视频上（`videoCache`），后面哪一步出了错再试，只转没转成的那几段（`transcribeNarration` 的 `known`）
+    - 语音转文字的超时按大小算（60 秒 + 每 MB 20 秒），最多 2 段同时传；凭空的片尾字幕整段正好是那一句才扔（「谢谢大家，今天做凉拌黄瓜…」留着）
+    - Safari 说时长是 Infinity / NaN 的：跳到很远让它找真的结尾，再不行看 mvhd；读封面时关了面板马上放掉 `<video>`
+    - 读屏：进度只在换了一步时念；视频那一栏的提醒放在每次重画的那一块外面；没有声音的视频发送说明不提语音转文字；编辑页的画面左下角写着时间
+    - 用 reviewer 的文件在 WebKit 里解出来的长度：`.mov`（ffmpeg `-c copy`、`avconvert`、HEVC 的、48 kHz 立体声的）11.1–11.2 秒（应有 11.2），23.6 MB 的 5 分钟 299.9 秒，74 MB 的 15 分钟 899.7 秒，285 MB 的 15 分钟 899.7 秒（moov 在开头、在最后一样，0.6 秒解完），ALAC 的 64 MB 不读（只看画面），没有音轨的认得出
+  - 只能在真的 iPhone 上查的：「照片」选视频时 iOS 先压缩（「正在准备…」）要多久、给的是 .MOV 还是 .MP4；HEVC / 杜比视界的视频在 iOS Safari 里抽出来的画面颜色对不对；iOS 的 `decodeAudioData` 解 ADTS（macOS 的 WebKit 解得了，iOS 用的是同一套 AudioToolbox，没在手机上试过）；读画面时切到别的 App、锁屏，回来能不能接着读（转文字的请求在后台会不会被断掉）；低电量模式下 `play()` 被拒时第一张画面；放进页面的 1 px `<video>` 会不会让 iOS 弹出播放控件或者抢走「正在播放」
+  - 以后：收件箱里分享来的抖音、小红书视频链接也许能接上（要先能拿到视频文件）
 
 ## 以后（按需要再排）
 
@@ -424,3 +444,7 @@
 | 收件箱只在「食谱」页开着时、一轮同步以后才看（20 秒最多一次，带 ETag），不是数据：不进 `picknest.json`、不进备份、取下来的只在内存里 | 改清单时一两秒就同步一轮，每轮都看会白发很多请求；收件箱只是捷径和 App 之间的一个放东西的地方，导入以后就是一道普通的食谱 |
 | 新照片选好就自动裁成横的 4:3（2026-12-11 起；以前是正方形，那时裁好的不改），在设备上按颜色和边找菜在哪（不用 AI） | 用户定的：卡片、日历上的小图统一；不花钱、没网也行、马上好；拿不准时裁得保守（4:3 最大的框），不满意马上调整或用原图；以前的不批量改：原图都在，想换的点一下「一键裁成 4:3」 |
 | 裁剪的预览、滤镜和做成的图用同一套（core 的 `editMatrix`、`adjustPixels`，canvas 只负责画），不用 CSS filter | CSS / canvas 的 filter 在 Safari 上不全，做成 JPEG 时和预览会不一样；自己算的在 Node 里能测 |
+| 视频在设备上拆成画面和声音（2026-12-11 用户定的）：画面最多 16 张、最密 3 秒一张，去掉黑场和差不多一样的（只换了一行字幕的留着）；旁白先单独转成文字，再和画面一起进第 17 步同一个请求 | OpenAI 的 Responses API 不收视频；做菜视频一两分钟，3 秒一张看得到每一步，再密是重复的镜头、白花钱；转成文字的旁白带着时间，AI 才排得出做法的先后。字幕常写着用量，比平均变化的话一行字幕的变化会被当成同一张扔掉 |
+| 给 AI 的画面长边 1024、`detail: 'high'`（截图照旧 `auto`） | low 会缩到 512：竖屏视频上的中文字幕只剩十几个像素，用量、调料名常认错；auto 由 OpenAI 挑，挑了 low 也看不出来。画面先在设备上缩好，high 不会放大，一张最多 4 块（gpt-5 大约 600 个 token），16 张 1 美分出头 |
+| 视频的声音自己从 MP4 / MOV 里拆（只读 AAC 那几帧、拼成 ADTS 一段段解），不把整个文件交给 `decodeAudioData`；解出来的一律和应有的长度比，短了说 | WebKit 整个解时不认 QuickTime（iPhone 的 .MOV）、大文件只解前 32 MiB 还不报错——旁白悄悄没了；整个读进内存几百 MB 的会挤崩页面。ADTS 是一串独立的 AAC 帧，WebKit 认，285 MB 的 15 分钟视频半秒多解完。读的时候一次最多 4 MB：交错存的视频里声音块之间只夹着一点视频，合着读（285 MB 的 68 次读完、0.1 秒），一块块只读声音（2.7 万次 slice）在 WebKit 里要 5 秒。拆不了的（不是 AAC）只在 30 MB 以内退回整个解 |
+| 语音转文字用 `gpt-4o-mini-transcribe`（用不了换 `whisper-1`），2 分钟一段，不指定语言，提示用界面的语言；画面、声音、转出来的字都不存 | 比 whisper-1 准、便宜一半（约 0.3 美分 / 分钟）；它一次最多写 2000 个 token，说得快的中文五分钟就可能被截掉，2 分钟一段说得再快也写得下，每段的时间还能和画面对上；粤语、英文的视频不能被指定成普通话；只用这一次的东西没必要留着（和记饮食拍的照片一样） |

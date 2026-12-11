@@ -1322,6 +1322,17 @@ body .recovery-screen .page { padding: 0 max(16px, env(safe-area-inset-right)) m
 .ai-why { margin: 6px 0 0; padding-left: 1.3em; color: var(--ink-2); font-size: 13.5px; line-height: 1.5; }
 .ai-go-set { margin-top: 2px; font-size: 14px; }
 .ai-nokey-msg { margin: 0 2px; color: var(--ink-2); font-size: 15px; line-height: 1.6; }
+/* 视频（第 24 步）：选好的那一段一行——左边小封面（竖的视频是竖的），中间名字、时长 · 大小（只看画面的那句琥珀色），右边「换一个」「去掉」 */
+.ai-video { display: flex; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.ai-video-poster { flex: none; width: 56px; height: 72px; border-radius: 8px; object-fit: cover; background: var(--fill); }
+div.ai-video-poster { display: grid; place-items: center; color: var(--muted); }
+.ai-video-info { flex: 1; min-width: 0; }
+.ai-video-name { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.ai-video-meta { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+.ai-video-note { margin: 2px 0 0; color: var(--warn); line-height: 1.45; }
+.ai-video-acts { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.ai-video-msg { margin: 6px 2px 0; line-height: 1.5; }
+.ai-video-msg:empty { display: none; }
 /* 编辑页上面那一条：「AI 导入的，请核对」、拿不准的地方（一条一行）；成品图那一栏「或者用导入的截图」 */
 .re-ai { display: block; margin: 0 0 16px; padding: 12px 14px; background: var(--warn-soft); color: var(--ink-2); line-height: 1.55; }
 .re-ai b { color: var(--warn); font-size: 15px; font-weight: 650; }
@@ -1330,9 +1341,12 @@ body .recovery-screen .page { padding: 0 max(16px, env(safe-area-inset-right)) m
 .re-ai-warn li + li { margin-top: 2px; }
 .re-ai-shots { margin-top: 10px; }
 .re-ai-shots > .small { margin: 0 2px 6px; }
-.re-ai-shot-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.re-ai-shot { width: 60px; height: 80px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--fill); }
+/* 截图加上视频的画面能有二十来张：一排横着滑，不占好几行（第 24 步） */
+.re-ai-shot-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.re-ai-shot { position: relative; flex: none; width: 60px; height: 80px; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--fill); }
 .re-ai-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 视频画面的时间：左下角一小块深色底（浅色、深色的画面上都看得清） */
+.re-ai-shot-time { position: absolute; left: 3px; bottom: 3px; padding: 0 4px; border-radius: 5px; background: rgba(0, 0, 0, .62); color: #fff; font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .re-ai-shot:hover { border-color: var(--accent-line); }
 .re-ai-shot:disabled { opacity: .5; }
 /* 设置 → AI 导入：key 的密码框右边「显示」；型号的分段、说明、「从账户里挑」「试一下」；会发什么 */
