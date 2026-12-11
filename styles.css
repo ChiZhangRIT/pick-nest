@@ -771,13 +771,14 @@ p.rcp-source { padding: 6px 0; color: var(--ink-2); overflow-wrap: anywhere; }
 .rcp-hero.is-missing { aspect-ratio: auto !important; height: 112px; }
 .pd-thumb { flex: none; align-self: center; width: 40px; height: 40px; border-radius: 8px; }
 .re-photo-has { display: flex; align-items: center; gap: 14px; }
-.re-photo-thumb { flex: none; width: 96px; height: 96px; border-radius: var(--radius); }
+/* 编辑页的预览：高 96，宽照着照片的比例（view 的 ratio 写在 style 里：4:3 的 128 宽、方的 96、竖的窄一点），太宽太窄的夹住、多出来的裁掉；没写宽高的是方的 */
+.re-photo-thumb { flex: none; height: 96px; width: auto; aspect-ratio: 1; min-width: 64px; max-width: 128px; border-radius: var(--radius); }
 .re-photo-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .re-photo-add { width: 100%; border-style: dashed; color: var(--ink-2); }
 .re-photo-add .ic { width: 20px; height: 20px; }
 .re-photo-busy { margin: 8px 2px 0; }
 .re-photo .f-err { margin: 8px 2px 0; }
-/* 第 22 步：编辑过的图（有原图）下面一行「已自动裁成正方形 · 调整 · 用原图」 */
+/* 第 22 步：编辑过的图（有原图）下面一行「已自动裁成 4:3 · 调整裁剪 · 用原图」 */
 .re-photo-orig { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; margin: 8px 2px 0; color: var(--muted); font-size: 14px; }
 .re-photo-orig-acts { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .re-photo-orig .link-btn { padding: 6px 6px; }

@@ -1,6 +1,6 @@
 // 编辑成品图在页面上（第 22 步，假 DOM + 真的 state.js，只用内存；图片库是内存版，图片是编出来的字节；canvas 用假的 kit，几何、颜色在 photoEdit.test.mjs 里测）：
-// 新选的照片自动裁成正方形（原图留着、下面一行「已自动裁成正方形 · 调整 · 用原图」，用原图能撤销，本来就是正方形 / 裁不了的照原图用）、草稿里接着有、
-// 放弃时原图也删；「编辑」打开全屏的编辑照片：三页（键盘换页）、比例、一键正方形、转 90°、拉直、重设、滤镜、调整、拖动 / 双指 / 滚轮 / 方向键，
+// 新选的照片自动裁成 4:3（原图留着、下面一行「已自动裁成 4:3 · 调整裁剪 · 用原图」，用原图能撤销，本来就是 4:3 / 裁不了的照原图用）、草稿里接着有、
+// 放弃时原图也删；以前自动裁成正方形的照旧（写「已自动裁成正方形」，能再一键裁成 4:3）；「编辑」打开全屏的编辑照片：三页（键盘换页）、比例、一键裁成 4:3、转 90°、拉直、重设、滤镜、调整、拖动 / 双指 / 滚轮 / 方向键，
 // 「完成」从原图做（交回带 orig、edit 的 photo）、什么也没改直接关、改回原样就是原图、「还原原图」、「取消」改了先问（danger），
 // 本机没有原图时按需下载、拿不到时编辑现在这张，关上时放掉图和 canvas，编辑页离开时面板跟着关
 import { test } from 'node:test';
@@ -13,7 +13,7 @@ import { sha256Hex } from '../src/core/sha256.js';
 import { outputSize, frameOf } from '../src/core/photoEdit.js';
 import { fitSize } from '../src/core/photo.js';
 import { PhotoError } from '../src/ui/photo.js';
-import { autoSquarePhoto } from '../src/ui/photoEditor.js';
+import { autoCropPhoto } from '../src/ui/photoEditor.js';
 import { setLang, t } from '../src/i18n.js';
 import { Element, all, find, installDom, fakeStorage } from './helpers/dom.mjs';
 
@@ -25,9 +25,9 @@ const S = () => state.getState();
 const text = async (b) => (b ? b.text() : null);
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
-/** 假的 canvas：打开的图按字节认大小（'BAKED:<w>x<h>:…' 是做出来的、别的看 [宽x高]，默认 1600×1200）；找菜在哪的像素：灰底上右边一块红的 */
+/** 假的 canvas：打开的图按字节认大小（'BAKED:<w>x<h>:…' 是做出来的、别的看 [宽x高]，默认 1600×900：比 4:3 宽，要裁）；找菜在哪的像素：灰底上右边一块红的 */
 function fakeKit(log = []) {
-  const sizeOf = (s) => { const m = /^BAKED:(\d+)x(\d+):/.exec(s) || /\[(\d+)x(\d+)\]/.exec(s); return m ? [Number(m[1]), Number(m[2])] : [1600, 1200]; };
+  const sizeOf = (s) => { const m = /^BAKED:(\d+)x(\d+):/.exec(s) || /\[(\d+)x(\d+)\]/.exec(s); return m ? [Number(m[1]), Number(m[2])] : [1600, 900]; };
   return {
     log,
     supported: () => true,
@@ -62,12 +62,12 @@ function fakeKit(log = []) {
     },
   };
 }
-/** 假的压缩：'JPEG:' + 原文；照片的大小写在 [宽x高] 里（默认 1600×1200）；坏的文件抛 decode */
+/** 假的压缩：'JPEG:' + 原文；照片的大小写在 [宽x高] 里（默认 1600×900）；坏的文件抛 decode */
 const fakeEncode = async (file) => {
   const s = await file.text();
   if (s.startsWith('坏')) throw new PhotoError('decode');
   const m = /\[(\d+)x(\d+)\]/.exec(s);
-  return { blob: new Blob(['JPEG:' + s], { type: 'image/jpeg' }), w: m ? Number(m[1]) : 1600, h: m ? Number(m[2]) : 1200 };
+  return { blob: new Blob(['JPEG:' + s], { type: 'image/jpeg' }), w: m ? Number(m[1]) : 1600, h: m ? Number(m[2]) : 900 };
 };
 
 function setup({ sync = false, kit = fakeKit() } = {}) {
@@ -142,22 +142,24 @@ function pointer(el, type, o) {
 }
 const key = (el, k, extra = {}) => { for (const fn of el.events.keydown || []) fn({ key: k, preventDefault() {}, ...extra }); };
 
-test('新选的照片自动裁成正方形：原图留着、做出来的正方形是显示的；下面写「已自动裁成正方形」，「调整裁剪」「用原图」；保存时两张都记进食谱', async () => {
+test('新选的照片自动裁成 4:3：原图留着、做出来的 4:3 是显示的；下面写「已自动裁成 4:3」，「调整裁剪」「用原图」；保存时两张都记进食谱', async () => {
   const env = setup();
   try {
     let main = env.mount({ name: 'recipeEdit', sub: 'new' });
     assert.ok(fid(main, 're-photo-add'));
     await env.pick('测试照片：横的');
     const origSha = await sha256Hex(new Blob(['JPEG:测试照片：横的']));
-    assert.equal(env.blobs.blobs.size, 2, '原图、正方形各一张存进本机');
+    assert.equal(env.blobs.blobs.size, 2, '原图、裁好的各一张存进本机');
     const p = env.photo();
     assert.equal(p.orig.sha256, origSha, '压好的那张是原图');
-    assert.deepEqual([p.orig.w, p.orig.h, p.w, p.h], [1600, 1200, 1200, 1200], '显示的是 1200 的正方形');
+    assert.deepEqual([p.orig.w, p.orig.h, p.w, p.h], [1600, 900, 1200, 900], '显示的是 1200 × 900（横的 4:3）');
     assert.equal(p.edit.auto, true);
-    assert.equal(p.edit.aspect, 'square');
-    assert.deepEqual(p.edit.crop, { x: 400, y: 0, w: 1200, h: 1200 }, '菜在右边：正方形靠右');
-    assert.match(await text((await env.blobs.getBlob(p.sha256)).blob), /^BAKED:1200x1200:JPEG:测试照片：横的/, '从原图做的');
-    assert.equal(byCls(main, 're-photo-orig-text').textContent, '已自动裁成正方形');
+    assert.equal(p.edit.aspect, 'r4x3');
+    assert.deepEqual(p.edit.crop, { x: 400, y: 0, w: 1200, h: 900 }, '菜在右边：框靠右');
+    assert.match(await text((await env.blobs.getBlob(p.sha256)).blob), /^BAKED:1200x900:JPEG:测试照片：横的/, '从原图做的');
+    assert.equal(byCls(main, 're-photo-orig-text').textContent, '已自动裁成 4:3');
+    assert.equal(fid(main, 're-photo-adjust').attrs['aria-label'], '调整自动裁好的照片');
+    assert.equal(byCls(main, 're-photo-thumb').style.aspectRatio, '1200 / 900', '预览照着照片的比例（4:3），不被方框裁掉两边');
     assert.equal(fid(main, 're-photo-adjust').textContent, '调整裁剪', '打开的是裁剪那一页（不和「调整」那一页撞名）');
     assert.equal(fid(main, 're-photo-orig').textContent, '用原图');
     assert.equal(fid(main, 're-photo-edit').textContent, '编辑');
@@ -179,7 +181,7 @@ test('「用原图」：一下换回原图（10 秒内能撤销）；保存时�
     const auto = env.photo();
     await fid(main, 're-photo-orig').click();
     const p = env.photo();
-    assert.deepEqual(p, { sha256: auto.orig.sha256, mime: 'image/jpeg', w: 1600, h: 1200, bytes: auto.orig.bytes }, '原图（没有 orig、edit）');
+    assert.deepEqual(p, { sha256: auto.orig.sha256, mime: 'image/jpeg', w: 1600, h: 900, bytes: auto.orig.bytes }, '原图（没有 orig、edit）');
     assert.equal(byCls(main, 're-photo-orig'), undefined);
     assert.equal(document.activeElement, fid(main, 're-photo-edit'), '焦点给「编辑」');
     const toast = env.toasts.at(-1);
@@ -197,14 +199,22 @@ test('「用原图」：一下换回原图（10 秒内能撤销）；保存时�
   } finally { env.done(); }
 });
 
-test('本来就是正方形的不裁；裁不了（打不开、没有 canvas）照原图用、什么也不说；不支持 canvas 时没有「编辑」', async () => {
+test('本来就是 4:3 的（手机横着拍的）不裁；方的、竖的也裁成横的 4:3；裁不了（打不开、没有 canvas）照原图用、什么也不说；不支持 canvas 时没有「编辑」', async () => {
   const env = setup();
   try {
     let main = env.mount({ name: 'recipeEdit', sub: 'new' });
-    await env.pick('测试照片：方的[1200x1200]');
+    await env.pick('测试照片：横着拍的[1600x1200]');
     let p = env.photo();
-    assert.equal(p.orig, undefined, '方的：不裁');
+    assert.equal(p.orig, undefined, '4:3 的：不裁');
     assert.equal(env.blobs.blobs.size, 1);
+    await env.pick('测试照片：差一个像素[1600x1201]');
+    assert.equal(env.photo().orig, undefined, '差一个像素也不裁');
+    await env.pick('测试照片：方的[1200x1200]');
+    p = env.photo();
+    assert.deepEqual([p.orig.w, p.orig.h, p.w, p.h, p.edit.aspect], [1200, 1200, 1200, 900, 'r4x3'], '方的：裁成横的 4:3');
+    await env.pick('测试照片：竖的[1200x1600]');
+    p = env.photo();
+    assert.deepEqual([p.w, p.h, p.edit.crop.w, p.edit.crop.h], [1200, 900, 1200, 900], '竖的：宽是整条，上下挑一块');
     await env.pick('测试照片：解码坏的');                     // kit 打不开（假的 kit：字节里有「坏」）
     p = env.photo();
     assert.equal(p.orig, undefined, '裁不了：照原图用');
@@ -221,7 +231,7 @@ test('本来就是正方形的不裁；裁不了（打不开、没有 canvas）�
   } finally { env2.done(); }
 });
 
-test('草稿：自动裁的照片没保存就离开，下次接着有（原图、编辑参数都在）；放弃时原图、正方形都从本机删掉', async () => {
+test('草稿：自动裁的照片没保存就离开，下次接着有（原图、编辑参数都在）；放弃时原图、裁好的都从本机删掉', async () => {
   const env = setup();
   try {
     env.mount({ name: 'recipeEdit', sub: 'new' });
@@ -232,7 +242,7 @@ test('草稿：自动裁的照片没保存就离开，下次接着有（原图�
     assert.equal(env.blobs.blobs.size, 2, '草稿里的不删');
     const main = env.mount({ name: 'recipeEdit', sub: 'new' });
     await settle();
-    assert.equal(byCls(main, 're-photo-orig-text').textContent, '已自动裁成正方形');
+    assert.equal(byCls(main, 're-photo-orig-text').textContent, '已自动裁成 4:3');
     await fid(main, 're-drop').click();
     await settle();
     assert.deepEqual(env.discarded.sort(), [p.sha256, p.orig.sha256].sort(), '放弃草稿：两张都删');
@@ -240,7 +250,7 @@ test('草稿：自动裁的照片没保存就离开，下次接着有（原图�
   } finally { env.done(); }
 });
 
-test('编辑照片：全屏面板（顶上取消 · 编辑照片 · 完成），焦点给标题；三页（方向键换页，DOM 里在三页前面）；从原图打开，比例里选着正方形；自动裁的写「用原图」', async () => {
+test('编辑照片：全屏面板（顶上取消 · 编辑照片 · 完成），焦点给标题；三页（方向键换页，DOM 里在三页前面）；从原图打开，比例里选着 4:3；自动裁的写「用原图」', async () => {
   const env = setup();
   try {
     env.mount({ name: 'recipeEdit', sub: 'new' });
@@ -272,10 +282,12 @@ test('编辑照片：全屏面板（顶上取消 · 编辑照片 · 完成），
     assert.equal(tabs[0].tabIndex, -1);
     key(tabs[2], 'Home');
     assert.equal(panes[0].hidden, false);
-    assert.equal(fid(el, 'pe-aspect-square').attrs['aria-pressed'], 'true', '自动裁的：正方形');
+    assert.equal(fid(el, 'pe-aspect-r4x3').attrs['aria-pressed'], 'true', '自动裁的：4:3');
+    assert.equal(fid(el, 'pe-aspect-square').attrs['aria-pressed'], 'false');
     assert.deepEqual(all(byCls(el, 'pe-chips'), x => cls(x, 'chip')).map(x => x.textContent), ['正方形', '4:3', '3:4', '16:9', '原比例', '自由']);
-    assert.equal(fid(el, 'pe-frame').attrs['aria-label'], '裁剪框，1200 × 1200');
-    assert.equal(byCls(el, 'pe-size').textContent, '1200 × 1200 像素');
+    assert.equal(fid(el, 'pe-auto').textContent, '一键裁成 4:3');
+    assert.equal(fid(el, 'pe-frame').attrs['aria-label'], '裁剪框，1200 × 900');
+    assert.equal(byCls(el, 'pe-size').textContent, '1200 × 900 像素');
     assert.equal(fid(el, 'pe-restore').textContent, '用原图', '自动裁的：和编辑页一样写「用原图」');
     assert.equal(fid(el, 'pe-rotate').attrs['aria-label'], '向左旋转 90 度');
     assert.equal(fid(el, 'pe-r-straighten').attrs.type, 'range');
@@ -286,28 +298,28 @@ test('编辑照片：全屏面板（顶上取消 · 编辑照片 · 完成），
   } finally { env.done(); }
 });
 
-test('编辑照片：换比例 16:9 → 完成 → 从原图做一张 1600×900（不是自动的了），换上；焦点回到「编辑」；保存时上一张自动裁的删掉', async () => {
+test('编辑照片：换比例（正方形）→ 完成 → 从原图做一张 900×900（不是自动的了），换上；焦点回到「编辑」；保存时上一张自动裁的删掉', async () => {
   const env = setup();
   try {
     const main = env.mount({ name: 'recipeEdit', sub: 'new' });
     await env.pick('测试照片：换比例');
     const auto = env.photo();
     const s = await env.openEditor();
-    await fid(s.el, 'pe-aspect-r16x9').click();
-    assert.equal(fid(s.el, 'pe-frame').attrs['aria-label'], '裁剪框，1600 × 900');
+    await fid(s.el, 'pe-aspect-square').click();
+    assert.equal(fid(s.el, 'pe-frame').attrs['aria-label'], '裁剪框，900 × 900');
     const R = fid(s.el, 'pe-frame').style;
-    assert.deepEqual([R.width, R.height], [316 + 'px', 316 * 9 / 16 + 'px'], '框回到中间、按 16:9 能多大就多大（预览区当成 360 × 360，四周留 22）');
+    assert.deepEqual([R.width, R.height], ['316px', '316px'], '框回到中间、按正方形能多大就多大（预览区当成 360 × 360，四周留 22）');
     await fid(s.el, 'pe-done').click();
     await settle();
     assert.equal(env.sheets.length, 0, '关上了');
     const [edit] = env.bakes();
-    assert.deepEqual(edit.crop, { x: 0, y: 150, w: 1600, h: 900 });
-    assert.equal(edit.aspect, 'r16x9');
+    assert.deepEqual(edit.crop, { x: 550, y: 0, w: 900, h: 900 }, '中心照原来的框');
+    assert.equal(edit.aspect, 'square');
     assert.equal('auto' in edit, false);
     const p = env.photo();
     assert.deepEqual(p.orig, auto.orig, '原图还是原来那张');
-    assert.deepEqual([p.w, p.h], [1600, 900]);
-    assert.equal(p.edit.aspect, 'r16x9');
+    assert.deepEqual([p.w, p.h], [900, 900]);
+    assert.equal(p.edit.aspect, 'square');
     assert.equal(byCls(main, 're-photo-orig-text').textContent, '编辑过，原图还留着');
     assert.equal(fid(main, 're-photo-orig').textContent, '还原原图');
     assert.equal(fid(main, 're-photo-adjust'), null, '不是自动裁的：没有「调整裁剪」');
@@ -382,11 +394,11 @@ test('编辑照片：什么也没改「完成」直接关、不做图；改回�
     assert.equal(toast.msg, '换回了原图');
     toast.action.run();
     assert.deepEqual(env.photo(), auto2, '撤销');
-    assert.equal(byCls(main, 're-photo-orig-text').textContent, '已自动裁成正方形');
+    assert.equal(byCls(main, 're-photo-orig-text').textContent, '已自动裁成 4:3');
 
     // 改了又点「用原图」、说放弃：换回原图
     s = await env.openEditor();
-    await fid(s.el, 'pe-aspect-r4x3').click();
+    await fid(s.el, 'pe-aspect-square').click();
     await fid(s.el, 'pe-restore').click();
     await settle();
     assert.equal(env.photo().sha256, auto2.orig.sha256, '放弃改的、换回原图');
@@ -404,12 +416,12 @@ test('编辑照片：转 90°、拉直（框不动、照片自己放大，拉回
     tilt.value = '10';
     await tilt.fire('input');
     const shrunk = fid(el, 'pe-frame').attrs['aria-label'];
-    assert.notEqual(shrunk, '裁剪框，1200 × 1200', '拉直：裁剪的那一块变小（角上不空）');
+    assert.notEqual(shrunk, '裁剪框，1200 × 900', '拉直：裁剪的那一块变小（角上不空）');
     assert.equal(fid(el, 'pe-frame').style.width, '316px', '屏幕上的框不动（照片放大）');
     assert.equal(tilt.attrs['aria-valuetext'], '+10°');
     tilt.value = '0';
     await tilt.fire('input');
-    assert.equal(fid(el, 'pe-frame').attrs['aria-label'], '裁剪框，1200 × 1200', '拉回去：又是原来那一块');
+    assert.equal(fid(el, 'pe-frame').attrs['aria-label'], '裁剪框，1200 × 900', '拉回去：又是原来那一块');
     tilt.value = '-3.5';
     await tilt.fire('input');
     await fid(el, 'pe-rotate').click();
@@ -453,22 +465,22 @@ test('编辑照片：转 90°、拉直（框不动、照片自己放大，拉回
     assert.equal(edit.rotate, 270, '向左转了 90°');
     assert.equal(edit.straighten, -3.5);
     assert.deepEqual(edit.adjust, { brightness: 20, contrast: 0, saturation: 0, warmth: -30 });
-    assert.deepEqual([edit.filter, edit.strength, edit.aspect], ['vintage', 60, 'square']);
-    assert.equal(edit.crop.w, edit.crop.h, '还是正方形');
+    assert.deepEqual([edit.filter, edit.strength, edit.aspect], ['vintage', 60, 'r3x4'], '4:3 转过来是 3:4');
+    assert.ok(Math.abs(edit.crop.w / edit.crop.h - 3 / 4) < 0.01, `框跟着转成竖的：${JSON.stringify(edit.crop)}`);
     assert.deepEqual(env.photo().edit.adjust, edit.adjust);
     assert.ok(env.kit.log.some(x => x[0] === 'close'), '关上时放掉打开的图');
   } finally { env.done(); }
 });
 
-test('编辑照片（照 iPhone 的「照片」）：拖动挪的是照片（框不动，到边就停）、双指张开是放大照片、滚轮、方向键挪照片和 + − ；最小是短边的 30% / 400 px；一键正方形后什么也没动，完成时还记「自动」；读屏念框多大', async () => {
+test('编辑照片（照 iPhone 的「照片」）：拖动挪的是照片（框不动，到边就停）、双指张开是放大照片、滚轮、方向键挪照片和 + − ；最小是短边的 30% / 400 px；一键裁成 4:3 后什么也没动，完成时还记「自动」；读屏念框多大', async () => {
   const env = setup();
   try {
     env.mount({ name: 'recipeEdit', sub: 'new' });
     await env.pick('测试照片：手势');
     const s = await env.openEditor(), el = s.el;
     const stage = byCls(el, 'pe-stage'), frame = fid(el, 'pe-frame');
-    // 预览区当成 360×360（假 DOM 量不出大小）：框在中间 316×316，1200 的正方形每像素 0.2633 个 CSS 像素
-    assert.deepEqual([frame.style.left, frame.style.top, frame.style.width], ['22px', '22px', '316px']);
+    // 预览区当成 360×360（假 DOM 量不出大小）：框在中间 316×237，1200 × 900 的框每像素 0.2633 个 CSS 像素
+    assert.deepEqual([frame.style.left, frame.style.top, frame.style.width, frame.style.height], ['22px', '61.5px', '316px', '237px']);
     pointer(stage, 'pointerdown', { clientX: 200, clientY: 200 });
     assert.ok(cls(frame, 'is-dragging'), '拖的时候出三分线');
     pointer(stage, 'pointermove', { clientX: 280, clientY: 200 });
@@ -479,17 +491,16 @@ test('编辑照片（照 iPhone 的「照片」）：拖动挪的是照片（框
     pointer(stage, 'pointerdown', { pointerId: 1, clientX: 130, clientY: 180 });
     pointer(stage, 'pointerdown', { pointerId: 2, clientX: 230, clientY: 180 });
     pointer(stage, 'pointermove', { pointerId: 2, clientX: 330, clientY: 180 });
-    assert.equal(frame.attrs['aria-label'], '裁剪框，600 × 600');
+    assert.equal(frame.attrs['aria-label'], '裁剪框，600 × 450');
     // 再张开：不比最小（短边的 30%，这里是 400）还小
     pointer(stage, 'pointermove', { pointerId: 2, clientX: 1330, clientY: 180 });
-    assert.equal(frame.attrs['aria-label'], '裁剪框，400 × 400', '最小 400');
+    assert.equal(frame.attrs['aria-label'], '裁剪框，533 × 400', '短边最小 400');
     pointer(stage, 'pointermove', { pointerId: 2, clientX: 330, clientY: 180 });
     pointer(stage, 'pointerup', { pointerId: 2 });
     pointer(stage, 'pointerup', { pointerId: 1 });
     // 滚轮往下：照片缩小，框里那一块变大
     for (const fn of stage.events.wheel) fn({ deltaY: 100, ctrlKey: false, clientX: 180, clientY: 180, preventDefault() {} });
-    const zoomed = Math.round(600 * Math.exp(0.15));
-    assert.equal(frame.attrs['aria-label'], `裁剪框，${zoomed} × ${zoomed}`);
+    assert.equal(frame.attrs['aria-label'], `裁剪框，${Math.round(600 * Math.exp(0.15))} × ${Math.round(450 * Math.exp(0.15))}`);
     key(frame, '+');
     for (let i = 0; i < 8; i++) key(frame, 'ArrowRight', { shiftKey: true });
     await wait(550);
@@ -499,16 +510,17 @@ test('编辑照片（照 iPhone 的「照片」）：拖动挪的是照片（框
     let [edit] = env.bakes();
     assert.equal(edit.crop.x, 0, '方向键往右挪照片：挪到照片的左边就停');
     assert.ok(Math.abs(edit.crop.w - 600 * Math.exp(0.15) / 1.08) < 0.02, '按 + 放大了一点');
-    // 一键裁成正方形：什么也没动 → 还是「自动」
+    // 一键裁成 4:3：什么也没动 → 还是「自动」
     const s2 = await env.openEditor();
+    await fid(s2.el, 'pe-aspect-free').click();
     await fid(s2.el, 'pe-auto').click();
-    assert.equal(fid(s2.el, 'pe-aspect-square').attrs['aria-pressed'], 'true');
+    assert.equal(fid(s2.el, 'pe-aspect-r4x3').attrs['aria-pressed'], 'true');
     await fid(s2.el, 'pe-done').click();
     await settle();
     edit = env.bakes()[0];
-    assert.deepEqual(edit.crop, { x: 400, y: 0, w: 1200, h: 1200 });
-    assert.equal(edit.auto, true);
-    assert.equal(byCls(env.main, 're-photo-orig-text').textContent, '已自动裁成正方形');
+    assert.deepEqual(edit.crop, { x: 400, y: 0, w: 1200, h: 900 });
+    assert.deepEqual([edit.auto, edit.aspect], [true, 'r4x3']);
+    assert.equal(byCls(env.main, 're-photo-orig-text').textContent, '已自动裁成 4:3');
   } finally { env.done(); }
 });
 
@@ -652,7 +664,7 @@ test('编辑页离开时开着的「编辑照片」跟着关、放掉图和 canv
   } finally { env2.done(); }
 });
 
-test('「正在处理图片…」（自动裁成正方形还没做完）时点保存：等它做完一起存，存下的带原图和编辑参数，两张都不删', async () => {
+test('「正在处理图片…」（自动裁成 4:3 还没做完）时点保存：等它做完一起存，存下的带原图和编辑参数，两张都不删', async () => {
   let release;
   const slow = { ...fakeKit(), bake: (img, edit) => new Promise(r => { release = () => r(fakeKit().bake(img, edit)); }) };
   const env = setup({ kit: slow });
@@ -679,18 +691,22 @@ test('「正在处理图片…」（自动裁成正方形还没做完）时点�
   } finally { env.done(); }
 });
 
-test('autoSquarePhoto：方的、没有宽高的不裁（null）；做出来的带原图（宽高照打开的）和 auto 的编辑参数；用完放掉', async () => {
+test('autoCropPhoto：本来就是 4:3 的、没有宽高的不裁（null）；做出来的带原图（宽高照打开的）和 auto、4:3 的编辑参数；用完放掉', async () => {
   const kit = fakeKit();
   const blobs = memoryStore();
   const ctx = { photos: { put: (b) => blobs.putBlob(b) } };
-  const orig = { sha256: 'a'.repeat(64), mime: 'image/jpeg', w: 1600, h: 1200, bytes: 10 };
-  assert.equal(await autoSquarePhoto(ctx, { ...orig, w: 1200, h: 1200 }, new Blob(['x']), kit), null);
-  assert.equal(await autoSquarePhoto(ctx, { ...orig, w: null }, new Blob(['x']), kit), null);
-  const p = await autoSquarePhoto(ctx, orig, new Blob(['JPEG:测试']), kit);
+  const orig = { sha256: 'a'.repeat(64), mime: 'image/jpeg', w: 1600, h: 900, bytes: 10 };
+  assert.equal(await autoCropPhoto(ctx, { ...orig, w: 1600, h: 1200 }, new Blob(['x']), kit), null, '4:3 的');
+  assert.equal(await autoCropPhoto(ctx, { ...orig, w: null }, new Blob(['x']), kit), null);
+  assert.equal(await autoCropPhoto(ctx, orig, new Blob(['打开一看是 4:3 的[1600x1200]']), kit), null, '打开的那张是 4:3 的也不裁');
+  assert.equal(blobs.blobs.size, 0);
+  const p = await autoCropPhoto(ctx, orig, new Blob(['JPEG:测试']), kit);
   assert.deepEqual(p.orig, orig);
-  assert.deepEqual([p.w, p.h, p.edit.auto, p.edit.aspect], [1200, 1200, true, 'square']);
-  assert.ok(kit.log.some(x => x[0] === 'close'));
+  assert.deepEqual([p.w, p.h, p.edit.auto, p.edit.aspect], [1200, 900, true, 'r4x3']);
+  assert.ok(kit.log.filter(x => x[0] === 'close').length >= 2, '用完放掉（不裁的那张也是）');
   assert.equal(blobs.blobs.size, 1);
+  const sq = await autoCropPhoto(ctx, { ...orig, w: 1200, h: 1200 }, new Blob(['JPEG:方的[1200x1200]']), kit);
+  assert.deepEqual([sq.w, sq.h, sq.edit.crop.x, sq.edit.crop.w], [1200, 900, 0, 1200], '方的也裁成横的 4:3');
 });
 
 
@@ -703,14 +719,59 @@ test('编辑照片：Mac 上 Safari 的触控板捏合（gesture 事件，张开
     const fire = (type, scale) => { for (const fn of stage.events[type] || []) fn({ type, scale, preventDefault() {} }); };
     fire('gesturestart', 1);
     fire('gesturechange', 2);
-    assert.equal(frame.attrs['aria-label'], '裁剪框，600 × 600');
+    assert.equal(frame.attrs['aria-label'], '裁剪框，600 × 450');
     fire('gesturechange', 4 / 3);
-    assert.equal(frame.attrs['aria-label'], '裁剪框，900 × 900', '从开始捏的那一刻算');
+    assert.equal(frame.attrs['aria-label'], '裁剪框，900 × 675', '从开始捏的那一刻算');
     fire('gestureend', 4 / 3);
     pointer(stage, 'pointerdown', { pointerId: 1, clientX: 150, clientY: 180 });
     pointer(stage, 'pointerdown', { pointerId: 2, clientX: 250, clientY: 180 });
     fire('gesturestart', 1);
     fire('gesturechange', 2);
-    assert.equal(frame.attrs['aria-label'], '裁剪框，900 × 900', '手指捏合交给指针算');
+    assert.equal(frame.attrs['aria-label'], '裁剪框，900 × 675', '手指捏合交给指针算');
+  } finally { env.done(); }
+});
+
+test('以前自动裁成正方形的照旧：下面写「已自动裁成正方形」，编辑器里选着「正方形」、接着上次的框；点「一键裁成 4:3」完成以后是 4:3、写「已自动裁成 4:3」；原图本来就是 4:3 的一键就是整张（就是原图）', async () => {
+  const env = setup();
+  try {
+    // 原图 1600×900（16:9），以前裁成了 900×900 的正方形
+    const origBlob = await env.blobs.putBlob(new Blob(['测试图片：以前的原图[1600x900]'], { type: 'image/jpeg' }));
+    const orig = { sha256: origBlob.sha256, mime: 'image/jpeg', w: 1600, h: 900, bytes: origBlob.bytes };
+    const { id } = await photoRecipe(env, '宫保鸡丁', { bytes: 'BAKED:900x900:以前裁的', w: 900, h: 900, extra: { orig, edit: { crop: { x: 700, y: 0, w: 900, h: 900 }, aspect: 'square', auto: true } } });
+    const main = env.mount({ name: 'recipeEdit', id });
+    await settle();
+    assert.equal(byCls(main, 're-photo-orig-text').textContent, '已自动裁成正方形', '读进来不改');
+    assert.equal(fid(main, 're-photo-adjust').textContent, '调整裁剪');
+    let s = await env.openEditor('re-photo-adjust');
+    assert.equal(fid(s.el, 'pe-aspect-square').attrs['aria-pressed'], 'true', '选着正方形');
+    assert.equal(fid(s.el, 'pe-frame').attrs['aria-label'], '裁剪框，900 × 900', '接着上次的框');
+    await fid(s.el, 'pe-done').click();
+    await settle();
+    assert.deepEqual(env.bakes(), [], '没改：不另做');
+    assert.equal(env.photo(id), null, '没改：编辑页也没改');
+    assert.equal(liveRecipe(S(), id).photo.edit.aspect, 'square', '还是以前那张');
+    s = await env.openEditor();
+    await fid(s.el, 'pe-auto').click();
+    assert.equal(fid(s.el, 'pe-aspect-r4x3').attrs['aria-pressed'], 'true');
+    assert.equal(fid(s.el, 'pe-frame').attrs['aria-label'], '裁剪框，1200 × 900');
+    await fid(s.el, 'pe-done').click();
+    await settle();
+    const p = env.photo(id);
+    assert.deepEqual([p.w, p.h, p.edit.aspect, p.edit.auto, p.orig.sha256], [1200, 900, 'r4x3', true, orig.sha256], '从原图做的 4:3，原图还是那张');
+    assert.equal(byCls(main, 're-photo-orig-text').textContent, '已自动裁成 4:3');
+
+    // 原图是 4:3 的（手机横着拍的），以前裁成了正方形：一键裁成 4:3 就是整张 → 完成时直接用原图
+    const o2 = await env.blobs.putBlob(new Blob(['测试图片：横着拍的原图[1600x1200]'], { type: 'image/jpeg' }));
+    const r2 = await photoRecipe(env, '清蒸鱼', { bytes: 'BAKED:1200x1200:以前裁的', w: 1200, h: 1200,
+      extra: { orig: { sha256: o2.sha256, mime: 'image/jpeg', w: 1600, h: 1200, bytes: o2.bytes }, edit: { crop: { x: 400, y: 0, w: 1200, h: 1200 }, aspect: 'square', auto: true } } });
+    const main2 = env.mount({ name: 'recipeEdit', id: r2.id });
+    await settle();
+    assert.equal(byCls(main2, 're-photo-orig-text').textContent, '已自动裁成正方形');
+    s = await env.openEditor();
+    await fid(s.el, 'pe-auto').click();
+    assert.equal(fid(s.el, 'pe-frame').attrs['aria-label'], '裁剪框，1600 × 1200', '整张');
+    await fid(s.el, 'pe-done').click();
+    await settle();
+    assert.deepEqual(env.photo(r2.id), { sha256: o2.sha256, mime: 'image/jpeg', w: 1600, h: 1200, bytes: o2.bytes }, '就是原图（不另做一张一样的）');
   } finally { env.done(); }
 });

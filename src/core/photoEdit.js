@@ -5,9 +5,10 @@
 //     裁剪框 crop 是画框里的一块（像素），必须整个落在拉直以后的图里——不然角上是空的（clampCrop / fits / maxSize，挪照片 panCrop、放大缩小 zoomCrop、
 //     拉边和角 resizeCrop、换比例 aspectCrop、转 90° rotateLeft；编辑器里最小 minCrop）；画到 canvas 上用的变换 editMatrix（预览、做成图同一个，看到的就是做出来的）；
 //   - 编辑器的「照片」模式（照 iPhone 的「照片」）：裁剪框一直摆在预览区中间、按比例能多大就多大（fitFrame），照片在框下面挪、放大（stageView / toFrame / baseMatrix）；
-//   - 完成时的参数 finishEdit（还是「一键裁成正方形」那个框、别的没动才记 auto）；
+//   - 完成时的参数 finishEdit（还是「一键裁成 4:3」那个框、别的没动才记 auto）；
 //   - 颜色：滤镜预设是一组参数（FILTER_PRESETS，按强度缩放）加上手动的亮度、对比、饱和度、色温（editParams），逐像素改 adjustPixels；
-//   - 「一键裁成正方形」autoSquare：在缩小的一份上给每个像素打分（和四边的几种背景色差得多，再加颜色鲜艳、亮度的边，靠近中间一点），用积分图找分数最多的正方形。
+//   - 「一键裁成 4:3」autoCrop：在缩小的一份上给每个像素打分（和四边的几种背景色差得多，再加颜色鲜艳、亮度的边，靠近中间一点），用积分图找分数最多的 4:3 的框
+//     （2026-12-11 起是 4:3，以前是正方形：比例是参数，测试里两种都试）。
 // 画、解码、编 JPEG 在 ui/photoEditor.js（要浏览器）。这里的函数都不改传进来的对象。
 import { isObj } from './util.js';
 import { fitSize, PHOTO_MAX } from './photo.js';
@@ -22,7 +23,7 @@ import { fitSize, PHOTO_MAX } from './photo.js';
  * @typedef {{ crop: Rect, rotate: 0 | 90 | 180 | 270, straighten: number, aspect: AspectKey, filter: FilterKey, strength: number, adjust: Adjust, auto?: true }} PhotoEdit
  *   作用在原图上的编辑：rotate 顺时针转 90° 的整数倍，straighten 再顺时针拉直几度（±15），crop 是转好、拉直以后画框里的一块；
  *   aspect 只是编辑时选的比例（下次打开还是那个），不另外约束 crop；filter 滤镜、strength 强度 0–100；adjust 四样手动的 −100–100；
- *   auto：是「新加的照片自动裁成正方形」做出来的（编辑页写「已自动裁成正方形」），手动改过就没有
+ *   auto：是「新加的照片自动裁成 4:3」（2026-12-11 以前是正方形）或「一键裁成 4:3」做出来的、没再动过（编辑页写「已自动裁成 4:3」，aspect 是 square 的是以前裁的，写「已自动裁成正方形」），手动改过就没有
  * @typedef {{ data: Uint8ClampedArray | Uint8Array | number[], w: number, h: number }} Pixels   RGBA，一行一行
  */
 
@@ -44,7 +45,7 @@ export const FILTERS = /** @type {const} */ (['none', 'vivid', 'warm', 'fresh', 
 export const ADJUSTMENTS = /** @type {const} */ (['brightness', 'contrast', 'saturation', 'warmth']);
 /** 手动调整的范围：−100 到 100，0 是不动 */
 export const ADJUST_MAX = 100;
-/** 「一键裁成正方形」在多大的一份上算：够看出盘子在哪，算一遍不到几毫秒（全尺寸的照片逐像素算要几百毫秒） */
+/** 「一键裁成 4:3」在多大的一份上算：够看出盘子在哪，算一遍不到几毫秒（全尺寸的照片逐像素算要几百毫秒） */
 export const SALIENCY_SIZE = 112;
 
 /**
@@ -362,8 +363,8 @@ export function sameEdit(a, b) {
 }
 
 /**
- * 「完成」时存的参数：整理好（w、h 是原图的像素）；auto 只在还是 autoRect（「一键裁成正方形」/ 自动裁的那个框，差不到半个像素）、
- * 没转、没拉直、颜色没动时记——编辑页才写「已自动裁成正方形」，手动改过的不冒充
+ * 「完成」时存的参数：整理好（w、h 是原图的像素）；auto 只在还是 autoRect（「一键裁成 4:3」/ 自动裁的那个框，差不到半个像素）、
+ * 没转、没拉直、颜色没动时记——编辑页才写「已自动裁成 4:3」，手动改过的不冒充
  * @param {PhotoEdit} e @param {Rect | null} autoRect @param {number} w @param {number} h @returns {PhotoEdit}
  */
 export function finishEdit(e, autoRect, w, h) {
@@ -441,7 +442,28 @@ export function adjustPixels(data, p) {
   return data;
 }
 
-// ---------- 一键裁成正方形 ----------
+// ---------- 一键裁成 4:3 ----------
+/** 「一键裁成 4:3」和新照片自动裁的比例：横的，4 宽 3 高（2026-12-11 用户定的，卡片、日历上的图都是这个比例；以前是正方形，那时裁好的照旧） */
+export const AUTO_RATIO = 4 / 3;
+/** 自动裁出来的 edit.aspect：编辑器里选着「4:3」 */
+export const AUTO_ASPECT = /** @type {AspectKey} */ ('r4x3');
+
+/**
+ * w×h 里宽高比是 ratio 的最大的框（整数像素：贴满的那条边是整条，另一条照比例四舍五入）
+ * @param {number} w @param {number} h @param {number} ratio @returns {Size}
+ */
+export function biggestBox(w, h, ratio) {
+  return w / h >= ratio ? { w: Math.min(w, Math.round(h * ratio)), h } : { w, h: Math.min(h, Math.round(w / ratio)) };
+}
+/**
+ * 本来就差不多是这个比例（最大的框两条边都占到 99%）：不用裁。差一两个像素（1600×1201）也算，不然为了一个像素多做一张图、多存一张原图
+ * @param {number} w @param {number} h @param {number} [ratio]
+ */
+export function nearAspect(w, h, ratio = AUTO_RATIO) {
+  const m = biggestBox(w, h, ratio);
+  return m.w >= w * 0.99 && m.h >= h * 0.99;
+}
+
 /**
  * 缩小（每个格子取平均）：长边到 max；本来就不大的原样返回
  * @param {Pixels} px @param {number} max @returns {Pixels}
@@ -469,42 +491,97 @@ export function downsample(px, max) {
 
 /** 一串数的中位数（会排序传进来的数组） @param {number[]} a */
 const median = (a) => { a.sort((x, y) => x - y); const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+/** 四边一圈多宽：短边的 4%，至少 1 像素 @param {number} w @param {number} h */
+const ringOf = (w, h) => Math.max(1, Math.round(Math.min(w, h) * 0.04));
+/** 颜色分格：每个通道 32 一格 @param {number} r @param {number} g @param {number} b */
+const binKey = (r, g, b) => ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+/** 和一种颜色差不到这么多（RGB 的距离）就算「是这种颜色」：一格宽 32，同一块桌布、同一盘菜深一点浅一点的、被分到隔壁格子的都算进来 */
+const NEAR = 40;
+/** 两种颜色差这么多以上才算两样东西：差得少的是同一张桌子亮一点、暗一点的地方 */
+const APART = 80;
+/** @param {ArrayLike<number>} a @param {ArrayLike<number>} b */
+const colorDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /**
- * 背景有哪几种颜色：四边一圈像素按颜色分格（每个通道 32 一格），每格取平均色；从多到少取到占了九成为止（最多 8 种、每种至少 3%）。
+ * 背景有哪几种颜色（borderPalette），还有被认成「菜」扔掉的那几格（saliencyMap 退回中位数时也不算它们）。
+ * 四边一圈像素按颜色分格（binKey），每格取平均色；从多到少取到占了（除了扔掉的以外的）九成为止（最多 8 种、每种至少 3%）。
  * 桌布格子、木纹、一半深一半浅的台面都是几种颜色，只取一种（中位数）的话另一种全被当成「菜」。
- * 只算在至少三条边上都有（每条边上占 5% 以上）的颜色：贴着一条边、两条边伸出画面的那盘菜不能被当成背景
- * @param {Pixels} px @returns {number[][]} [r, g, b] 的列表
+ * 只算在至少三条边上都有（每条边上占 5% 以上）的颜色：贴着一条边、两条边伸出画面的那盘菜不能被当成背景。贴着三条边的菜也会在三条边上，所以再看两样：
+ *   - 只在三条边上的，还得占着一个角（那个角上一半以上的像素是这种颜色，深一点浅一点的也算）：圆的盘子贴着三条边也到不了角上（四个角都是桌子）；
+ *     一半深一半浅的台面，两种颜色各占着两个角，照旧都是背景；
+ *   - 占了中间那一块（宽、高各中间一半）的六成以上，又不占角、或者在四边一圈只占一半以下，和别的背景色还差得远：是一大盘菜（四条边都碰着了、只有角上是桌子，
+ *     或者大到碰着了角），不是背景。两种颜色一边一半的台面怎么也不会这样（两种颜色各占着两个角；分界线在哪儿，中间多的那种在四边上也多），
+ *     和别的背景色差不多的是同一张桌子亮一点的地方（四个角暗一点的照片），照旧算背景
+ * @param {Pixels} px @returns {{ colors: number[][], dropped: Set<number>, ringPx: number[] }}
  */
-export function borderPalette(px) {
+function paletteOf(px) {
   const { w, h, data } = px;
-  const ring = Math.max(1, Math.round(Math.min(w, h) * 0.04));
+  const ring = ringOf(w, h);
   /** @type {Map<number, { n: number, r: number, g: number, b: number, sides: number[] }>} */
   const bins = new Map();
   const sideN = [0, 0, 0, 0];         // 上、下、左、右各有几个像素（角上的两条边都算）
-  let total = 0;
+  /** @type {number[]} 四边一圈的像素（在 data 里的下标） */
+  const ringPx = [];
+  /** @type {number[][]} 四个角（两条边的一圈交在一起的那一小块）：左上、右上、左下、右下 */
+  const corners = [[], [], [], []];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const on = [y < ring, y >= h - ring, x < ring, x >= w - ring];
     if (!on.some(Boolean)) continue;
     const i = (y * w + x) * 4, r = data[i], g = data[i + 1], b = data[i + 2];
-    const key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+    const key = binKey(r, g, b);
     const bin = bins.get(key) || { n: 0, r: 0, g: 0, b: 0, sides: [0, 0, 0, 0] };
     bin.n++; bin.r += r; bin.g += g; bin.b += b;
     for (let k = 0; k < 4; k++) if (on[k]) { bin.sides[k]++; sideN[k]++; }
     bins.set(key, bin);
-    total++;
+    ringPx.push(i);
+    if ((on[0] || on[1]) && (on[2] || on[3])) corners[(on[1] ? 2 : 0) + (on[3] ? 1 : 0)].push(i);
   }
-  const out = [];
+  /** @type {number[]} 中间那一块 */
+  const mid = [];
+  for (let y = Math.floor(h / 4); y < Math.ceil(h * 3 / 4); y++) for (let x = Math.floor(w / 4); x < Math.ceil(w * 3 / 4); x++) mid.push((y * w + x) * 4);
+  /** 一串像素里离颜色 c 不到 NEAR 的占几成 @param {number[]} c @param {number[]} list */
+  const share = (c, list) => {
+    let n = 0;
+    for (const i of list) { const dr = data[i] - c[0], dg = data[i + 1] - c[1], db = data[i + 2] - c[2]; if (dr * dr + dg * dg + db * db <= NEAR * NEAR) n++; }
+    return list.length ? n / list.length : 0;
+  };
+  const total = ringPx.length;
+  /** @type {Set<number>} */
+  const dropped = new Set();
+  /** @type {{ key: number, n: number, c: number[], corner: boolean }[]} */
+  const cand = [];
+  for (const [key, bin] of [...bins].sort((a, b) => b[1].n - a[1].n)) {
+    if (bin.n < total * 0.03) break;
+    const sides = bin.sides.filter((n, k) => n >= sideN[k] * 0.05).length;
+    if (sides < 3) continue;
+    const c = [bin.r / bin.n, bin.g / bin.n, bin.b / bin.n];
+    const corner = corners.some(list => share(c, list) >= 0.5);
+    if (sides === 3 && !corner) { dropped.add(key); continue; }
+    cand.push({ key, n: bin.n, c, corner });
+  }
+  const mids = cand.filter(x => share(x.c, mid) >= 0.6 && (!x.corner || share(x.c, ringPx) <= 0.5));
+  for (const x of mids) {
+    if (!cand.some(y => !mids.includes(y) && colorDist(x.c, y.c) < APART)) dropped.add(x.key);
+  }
+  let rest = total;
+  for (const key of dropped) rest -= /** @type {{ n: number }} */ (bins.get(key)).n;
+  /** @type {number[][]} */
+  const colors = [];
   let acc = 0;
-  for (const bin of [...bins.values()].sort((a, b) => b.n - a.n)) {
-    if (out.length >= 8 || acc >= total * 0.9) break;
-    if (bin.n < total * 0.03) continue;
-    if (bin.sides.filter((n, k) => n >= sideN[k] * 0.05).length < 3) continue;
-    out.push([bin.r / bin.n, bin.g / bin.n, bin.b / bin.n]);
-    acc += bin.n;
+  for (const x of cand) {
+    if (dropped.has(x.key)) continue;
+    if (colors.length >= 8 || acc >= rest * 0.9) break;
+    colors.push(x.c);
+    acc += x.n;
   }
-  return out;
+  return { colors, dropped, ringPx };
 }
+
+/**
+ * 背景有哪几种颜色：[r, g, b] 的列表（怎么挑的见上面 paletteOf）
+ * @param {Pixels} px @returns {number[][]}
+ */
+export const borderPalette = (px) => paletteOf(px).colors;
 
 /**
  * 每个像素有多「像是菜」：先看和背景差得多不多（离背景的几种颜色里最近的那种多远，borderPalette）——桌布、台面、木纹的颜色怎么花都不算；
@@ -516,18 +593,12 @@ export function saliencyMap(px) {
   const { w, h, data } = px, n = w * h;
   const lum = new Float32Array(n);
   for (let i = 0; i < n; i++) lum[i] = 0.2126 * data[i * 4] + 0.7152 * data[i * 4 + 1] + 0.0722 * data[i * 4 + 2];
-  const pal = borderPalette(px);
-  // 四边没有一种颜色在三条边上都有（满满一盘菜、四边各是各的）：退回四边所有像素的中位数
+  const { colors: pal, dropped, ringPx } = paletteOf(px);
+  // 四边没有一种颜色在三条边上都有（满满一盘菜、四边各是各的）：退回四边像素的中位数（认成菜扔掉的那几格不算，除非四边全是它们）
   if (!pal.length) {
-    /** @type {number[][]} */
-    const ch = [[], [], []];
-    const ring = Math.max(1, Math.round(Math.min(w, h) * 0.04));
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      if (x >= ring && y >= ring && x < w - ring && y < h - ring) continue;
-      const i = (y * w + x) * 4;
-      ch[0].push(data[i]); ch[1].push(data[i + 1]); ch[2].push(data[i + 2]);
-    }
-    pal.push(ch.map(median));
+    const keep = ringPx.filter(i => !dropped.has(binKey(data[i], data[i + 1], data[i + 2])));
+    const list = keep.length ? keep : ringPx;
+    pal.push([0, 1, 2].map(k => median(list.map(i => data[i + k]))));
   }
   const out = new Float64Array(n);
   for (let y = 0; y < h; y++) {
@@ -550,15 +621,30 @@ export function saliencyMap(px) {
 }
 
 /**
- * 「一键裁成正方形」：在缩小的一份上（SALIENCY_SIZE）算，返回原图（full 那么大）上的正方形。
- * 先试最大的正方形（边长 = 短边），沿着长的方向滑，取分数最多的位置；分数很集中（去掉两头各 5% 以后的范围放大 1.5 倍——一个圆盘去掉两头 5%
- * 只剩直径的八成，1.5 倍才连盘子边都留着——还比短边的 80% 小）时收紧一些，以那一块为中心，但至少是短边的 60%（一盘菜占满正方形更好看，
- * 太紧就裁掉了盘子边）。本来就是正方形的就是整张
- * @param {Pixels} px RGBA（多大都行，先缩小） @param {Size} [full] 原图多大（px 是它缩小的一份）@returns {Rect}
+ * 一行分数去掉两头各 cut（占总数的比例）以后剩下的范围 [lo, hi]（格子的下标）：零星的边、噪点不算进来
+ * @param {Float64Array} a @param {number} cut @returns {[number, number]}
  */
-export function autoSquare(px, full = { w: px.w, h: px.h }) {
-  const S0 = Math.min(full.w, full.h);
-  if (full.w === full.h) return { x: 0, y: 0, w: S0, h: S0 };
+function trimmed(a, cut) {
+  let total = 0;
+  for (const v of a) total += v;
+  const c = total * cut;
+  let lo = 0, acc = 0;
+  while (lo < a.length - 1 && acc + a[lo] < c) acc += a[lo++];
+  let hi = a.length - 1; acc = 0;
+  while (hi > lo && acc + a[hi] < c) acc += a[hi--];
+  return [lo, hi];
+}
+
+/**
+ * 「一键裁成 4:3」/ 新照片自动裁：在缩小的一份上（SALIENCY_SIZE）算，返回原图（full 那么大）上宽高比是 ratio 的框（整数像素）。
+ * 先试这个比例最大的框（比这个比例宽的照片：高是整条、左右滑；窄的——竖的照片、正方形——宽是整条、上下滑），取分数最多的位置；
+ * 分数很集中（去掉两头各 5% 以后的范围放大 1.5 倍——一个圆盘去掉两头 5% 只剩直径的八成，1.5 倍才连盘子边都留着——还比最大的框的八成小）时收紧一些，
+ * 以那一块为中心，但至少是最大的框的 60%、短边不小于编辑器里的最小 minCrop（一盘菜占满更好看，太紧就裁掉了盘子边）。本来就差不多是这个比例的（nearAspect）就是整张
+ * @param {Pixels} px RGBA（多大都行，先缩小） @param {Size} [full] 原图多大（px 是它缩小的一份）@param {number} [ratio] 宽 / 高 @returns {Rect}
+ */
+export function autoCrop(px, full = { w: px.w, h: px.h }, ratio = AUTO_RATIO) {
+  if (nearAspect(full.w, full.h, ratio)) return { x: 0, y: 0, w: full.w, h: full.h };
+  const M = biggestBox(full.w, full.h, ratio), wide = full.w / full.h > ratio;
   const p = downsample(px, SALIENCY_SIZE), { w, h } = p;
   const sal = saliencyMap(p);
   // 积分图：任意一块的分数加起来一次查出来
@@ -568,9 +654,11 @@ export function autoSquare(px, full = { w: px.w, h: px.h }) {
     let row = 0;
     for (let x = 0; x < w; x++) { row += sal[y * w + x]; I[(y + 1) * W1 + x + 1] = I[y * W1 + x + 1] + row; }
   }
-  const sum = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ s) => I[(y + s) * W1 + x + s] - I[y * W1 + x + s] - I[(y + s) * W1 + x] + I[y * W1 + x];
-  const S = Math.min(w, h), wide = w > h, span = (wide ? w : h) - S;
-  const mass = (/** @type {number} */ o) => (wide ? sum(o, 0, S) : sum(0, o, S));
+  const sum = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ bw, /** @type {number} */ bh) => I[(y + bh) * W1 + x + bw] - I[y * W1 + x + bw] - I[(y + bh) * W1 + x] + I[y * W1 + x];
+  // 缩小的那份上最大的框（Lw × Lh）沿着空出来的那个方向滑
+  const Lw = wide ? Math.min(w, Math.round(h * ratio)) : w, Lh = wide ? h : Math.min(h, Math.round(w / ratio));
+  const span = wide ? w - Lw : h - Lh;
+  const mass = (/** @type {number} */ o) => (wide ? sum(o, 0, Lw, Lh) : sum(0, o, Lw, Lh));
   // 从中间往两边试：一样多（整张一个颜色）时留在中间
   const order = Array.from({ length: span + 1 }, (_, i) => i).sort((a, b) => Math.abs(a - span / 2) - Math.abs(b - span / 2));
   let best = order[0], bestMass = -1;
@@ -578,40 +666,46 @@ export function autoSquare(px, full = { w: px.w, h: px.h }) {
     const m = mass(o);
     if (m > bestMass * (1 + 1e-9)) { bestMass = m; best = o; }
   }
+  const colSum = new Float64Array(w), rowSum = new Float64Array(h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = sal[y * w + x]; colSum[x] += v; rowSum[y] += v; }
+  // 框比菜大、往两边挪都整个包得住时，把菜摆到框的中间（不然一样多时留在照片中间，盘子贴着框的一边——4:3 的框宽，常常这样）。
+  // 「菜」是分数高的那些格子：比前 5% 那么高的三成还低的不算（桌面的纹理、渐变一点一点的分数会把重心拉偏）；它们（去掉两头各 1%）放得进框里时，
+  // 在整个包着它们的位置里挑框的中心离它们的重心最近的。放不进（两样菜隔得远）、到处一样高（整张一个颜色）的照旧取分数最多的
+  const L = wide ? Lw : Lh, strong = new Float64Array(wide ? w : h);
+  const tau = Float64Array.from(sal).sort()[Math.floor(sal.length * 0.95)] * 0.3;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = sal[y * w + x]; if (v > tau) strong[wide ? x : y] += v; }
+  const [s0, s1] = trimmed(strong, 0.01);
+  /** @type {number | null} 摆在中间的位置（缩小的那份上，可以是小数）；null 是照分数最多的 */
+  let middle = null;
+  if (s1 - s0 + 1 <= L && s1 - s0 + 1 < strong.length) {
+    let m0 = 0, m1 = 0;
+    for (let i = 0; i < strong.length; i++) { m0 += strong[i]; m1 += strong[i] * (i + 0.5); }
+    const lo = Math.max(0, s1 + 1 - L), hi = Math.min(span, s0);
+    if (m0 > 0 && lo <= hi) middle = clamp(m1 / m0 - L / 2, lo, hi);
+  }
   // 小图上一格是原图的十几个像素：用左右两格的分数抛物线插一下，落到格子中间（整张一个颜色时正好在中间，不偏半格）
   let frac = 0;
   if (best > 0 && best < span) {
     const a = mass(best - 1), c = mass(best + 1), den = a - 2 * bestMass + c;
     if (den < 0) frac = clamp((a - c) / (2 * den), -0.5, 0.5);
   }
-  /** @type {{ cx: number, cy: number, side: number } | null} 收紧时缩小的那份上的正方形（中心、边长）；null 是最大的那个 */
-  let sq = null;
+  const at = middle == null ? best + frac : middle;
 
   // 分数集中在一块：收紧
-  const colSum = new Float64Array(w), rowSum = new Float64Array(h);
-  let total = 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = sal[y * w + x]; colSum[x] += v; rowSum[y] += v; total += v; }
-  /** 去掉两头各 5% 的分数以后剩下的范围 [lo, hi]（格子的下标）：零星的边、噪点不算进来 @param {Float64Array} a */
-  const core = (a) => {
-    const cut = total * 0.05;
-    let lo = 0, acc = 0;
-    while (lo < a.length - 1 && acc + a[lo] < cut) acc += a[lo++];
-    let hi = a.length - 1; acc = 0;
-    while (hi > lo && acc + a[hi] < cut) acc += a[hi--];
-    return [lo, hi];
-  };
-  const [x0, x1] = core(colSum), [y0, y1] = core(rowSum);
-  const need = Math.max(x1 - x0 + 1, y1 - y0 + 1) * 1.5;
-  if (need < S * 0.8) sq = { cx: (x0 + x1 + 1) / 2, cy: (y0 + y1 + 1) / 2, side: Math.max(need, S * 0.6) };
-
-  if (!sq) {
-    // 最大的正方形：边长就是原图的短边，滑到的位置按比例换算（两头正好对上原图的两头）
-    const off = span ? Math.round((best + frac) / span * (Math.max(full.w, full.h) - S0)) : 0;
-    return full.w > full.h ? { x: off, y: 0, w: S0, h: S0 } : { x: 0, y: off, w: S0, h: S0 };
+  const [x0, x1] = trimmed(colSum, 0.05), [y0, y1] = trimmed(rowSum, 0.05);
+  // 那一块（放大 1.5 倍）要最大的框的几成才放得下
+  const need = Math.max((x1 - x0 + 1) * 1.5 / Lw, (y1 - y0 + 1) * 1.5 / Lh);
+  const short = Math.min(M.w, M.h);
+  const k = Math.max(need, 0.6, Math.min(minCrop(full), short) / short);
+  if (need < 0.8 && k < 1) {
+    // 收紧的：短边先定（往上取整：不小于 minCrop），长的照比例；中心按比例换算到原图上，再挪进图里
+    const s = Math.min(short, Math.ceil(short * k));
+    const bw = M.w >= M.h ? Math.min(M.w, Math.round(s * ratio)) : s, bh = M.w >= M.h ? s : Math.min(M.h, Math.round(s / ratio));
+    const cx = (x0 + x1 + 1) / 2 / w * full.w, cy = (y0 + y1 + 1) / 2 / h * full.h;
+    return { x: Math.round(clamp(cx - bw / 2, 0, full.w - bw)), y: Math.round(clamp(cy - bh / 2, 0, full.h - bh)), w: bw, h: bh };
   }
-  // 收紧的：中心、边长按比例换算到原图上
-  const side = Math.min(S0, Math.round(sq.side / S * S0));
-  const cx = sq.cx / w * full.w, cy = sq.cy / h * full.h;
-  const x = Math.round(clamp(cx - side / 2, 0, full.w - side)), y = Math.round(clamp(cy - side / 2, 0, full.h - side));
-  return { x, y, w: side, h: side };
+  // 最大的框：滑到的位置按比例换算（两头正好对上原图的两头）；缩小的那份上滑不动（差得太少）就放在中间
+  const room = wide ? full.w - M.w : full.h - M.h;
+  const off = Math.round(span ? at / span * room : room / 2);
+  return wide ? { x: off, y: 0, w: M.w, h: M.h } : { x: 0, y: off, w: M.w, h: M.h };
 }

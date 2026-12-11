@@ -54,10 +54,10 @@ const recipeOut = (over = {}) => ({
   warnings: ['第 2 张截图下面被截断了，冰糖的用量是猜不出来的'], ...over });
 const answer = (obj) => () => ({ status: 200, body: { id: 'resp_test', status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(obj) }] }] } });
 /** 假的压缩：「解码」出来压成 'JPEG:' + 原文（不同的截图 → 不同的 sha256）；开头是「坏」的抛 decode */
-/** 假的 canvas（第 22 步：截图当成品图时也自动裁成正方形）：打开的都是 1200×1600 的截图，像素是一个颜色 → 正方形在正中间 */
-const squareKit = { supported: () => true, open: async () => ({ source: 'shot', w: 1200, h: 1600, close() {} }), shrink: (img) => img,
+/** 假的 canvas（第 22 步：截图当成品图时也自动裁成 4:3）：打开的都是 1200×1600 的截图，像素是一个颜色 → 横的 4:3 在正中间 */
+const cropKit = { supported: () => true, open: async () => ({ source: 'shot', w: 1200, h: 1600, close() {} }), shrink: (img) => img,
   pixels: () => ({ data: new Uint8ClampedArray(84 * 112 * 4).fill(200), w: 84, h: 112 }), draw() {},
-  bake: async (img, edit) => ({ blob: new Blob(['BAKED:' + JSON.stringify(edit.crop)], { type: 'image/jpeg' }), w: 1200, h: 1200 }) };
+  bake: async (img, edit) => ({ blob: new Blob(['BAKED:' + JSON.stringify(edit.crop)], { type: 'image/jpeg' }), w: Math.round(edit.crop.w), h: Math.round(edit.crop.h) }) };
 const fakeEncode = async (file) => {
   const s = await file.text();
   if (s.startsWith('坏')) throw new PhotoError('decode');
@@ -273,7 +273,7 @@ test('AI 导入：贴文字、选两张截图 → 假的 OpenAI → 新建食谱
     const nav = env.navs.at(-1);
     assert.match(nav, /^\/r\/new\?ai=[a-z0-9]+$/);
     assert.equal(live(S(), 'recipes').length, 0, '没有自动保存');
-    const ed = env.mount(editView, { name: 'recipeEdit', sub: 'new', query: { ai: nav.split('=')[1] } }, { storage: env.storage, photoKit: squareKit });
+    const ed = env.mount(editView, { name: 'recipeEdit', sub: 'new', query: { ai: nav.split('=')[1] } }, { storage: env.storage, photoKit: cropKit });
     assert.deepEqual(env.hashes, ['/r/new'], '地址换回 #/r/new');
     const banner = byCls(ed, 're-ai');
     assert.equal(text(banner.querySelector('b')), 'AI 导入的，请核对');
@@ -309,9 +309,9 @@ test('AI 导入：贴文字、选两张截图 → 假的 OpenAI → 新建食谱
     assert.ok(fid(ed, 're-photo-replace'), '换上了');
     env.handle.flush();
     const shotPhoto = JSON.parse(env.storage.getItem(editView.DRAFT_PREFIX + 'new')).w.photo;
-    assert.deepEqual([shotPhoto.orig.w, shotPhoto.orig.h, shotPhoto.w, shotPhoto.h, shotPhoto.edit.auto], [1200, 1600, 1200, 1200, true], '截图也自动裁成正方形，截图本身是原图');
-    assert.deepEqual(shotPhoto.edit.crop, { x: 0, y: 200, w: 1200, h: 1200 }, '一个颜色：正中间');
-    assert.equal(byCls(ed, 're-photo-orig-text').textContent, '已自动裁成正方形');
+    assert.deepEqual([shotPhoto.orig.w, shotPhoto.orig.h, shotPhoto.w, shotPhoto.h, shotPhoto.edit.auto, shotPhoto.edit.aspect], [1200, 1600, 1200, 900, true, 'r4x3'], '截图也自动裁成横的 4:3，截图本身是原图');
+    assert.deepEqual(shotPhoto.edit.crop, { x: 0, y: 350, w: 1200, h: 900 }, '一个颜色：正中间');
+    assert.equal(byCls(ed, 're-photo-orig-text').textContent, '已自动裁成 4:3');
     assert.ok(!byCls(ed, 're-ai-shots'));
     assert.equal(live(S(), 'recipes').length, 0, '还是没存');
     // 关掉再打开（另存的草稿）：横幅照样在
@@ -325,7 +325,7 @@ test('AI 导入：贴文字、选两张截图 → 假的 OpenAI → 新建食谱
     assert.deepEqual([saved[0].name, saved[0].servings, saved[0].ings.map(g => g.name), saved[0].tags, saved[0].note],
       ['红烧肉', 3, ['五花肉', '香菜', '盐', '冰糖', '盐'], { cuisine: ['#sichuan'], style: ['#withRice'] }, '']);
     const blob = await env.blobs.getBlob(saved[0].photo.orig.sha256);
-    assert.equal(await blob.blob.text(), 'JPEG:截图三', '原图是选的那张截图（不再压一次），显示的是自动裁的正方形');
+    assert.equal(await blob.blob.text(), 'JPEG:截图三', '原图是选的那张截图（不再压一次），显示的是自动裁的 4:3');
     assert.equal(env.storage.getItem('picknest.draft.recipe.new'), null);
     assert.deepEqual(importShots(d.ai.id), [], '存好了：那次的截图不用再留着');
     assert.ok(!JSON.stringify(S()).includes(KEY));

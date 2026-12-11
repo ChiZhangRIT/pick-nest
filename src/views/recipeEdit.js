@@ -22,8 +22,8 @@
 //   压缩成长边 1600 px 的 JPEG（ui/photo.js 的 encodePhoto）→ 存进本机的图片库（ctx.photos.put，按 sha256）→ 工作副本的 photo 换成它；
 //   有图时「换一张」「删除图片」（删了 10 秒内能撤销）。和别的修改一样点「保存」才算。这次加的图保存、取消、放弃时还没有食谱用着
 //  （也不在别的草稿里）的从本机删掉（只删从来没上传过的）：不然换几次图本机就多几张没用的
-// 第 22 步：成品图编辑。新选的照片（AI 导入的截图也是）压好以后自动裁成正方形（ui/photoEditor.js 的 autoSquarePhoto：在设备上找菜在哪），
-//   压好的那张留着当原图（photo.orig），下面一行「已自动裁成正方形 · 调整 · 用原图」；有图时多一个「编辑」，打开全屏的编辑照片（裁剪、滤镜、调整），
+// 第 22 步：成品图编辑。新选的照片（AI 导入的截图也是）压好以后自动裁成 4:3（ui/photoEditor.js 的 autoCropPhoto：在设备上找菜在哪；2026-12-11 以前是正方形），
+//   压好的那张留着当原图（photo.orig），下面一行「已自动裁成 4:3 · 调整裁剪 · 用原图」（以前裁成正方形的照旧写「已自动裁成正方形」）；有图时多一个「编辑」，打开全屏的编辑照片（裁剪、滤镜、调整），
 //   完成了换上做好的那张，「用原图」「还原原图」一下换回原图（10 秒内能撤销）。都和换图一样点「保存」才算；这次做出来的图没用上的保存、取消时照样删掉（原图也算）
 // 第 13 步：食材下面「每人份营养」（热量千卡、蛋白质 / 碳水 / 脂肪克，手动填的，都能不填）：日历里「吃了」这道菜时用它；
 //   写错的（读不出来、负数、太大）保存时标在那一格下面（core/foods.js 的 readNutrition，validateRecipe 的 errors.nutrition）
@@ -44,7 +44,7 @@ import { formatQty, readQty, stepQty } from '../core/parse.js';
 import { canon, newId, normName, hash64, normalizeTags, normalizePhoto, plainPhoto, TAG_GROUPS, NUTRIENTS } from '../core/store.js';
 import { photoInUse, photoShas } from '../core/photo.js';
 import { photoPool, encodePhoto, PhotoError, blobUrls } from '../ui/photo.js';
-import { photoEditor, autoSquarePhoto, canvasKit } from '../ui/photoEditor.js';
+import { photoEditor, autoCropPhoto, canvasKit } from '../ui/photoEditor.js';
 import { importShots, clearImport } from '../ui/aiImport.js';
 import { collatorFor } from '../core/group.js';
 import { isObj } from '../core/util.js';
@@ -114,7 +114,7 @@ function draftPhotos(storage) {
   return out;
 }
 
-/** @param {{ storage?: any, encodePhoto?: typeof encodePhoto, photoKit?: typeof canvasKit }} [deps]  测试用：假的 localStorage、假的图片压缩（不用浏览器解码）、假的 canvas（编辑成品图、自动裁成正方形） */
+/** @param {{ storage?: any, encodePhoto?: typeof encodePhoto, photoKit?: typeof canvasKit }} [deps]  测试用：假的 localStorage、假的图片压缩（不用浏览器解码）、假的 canvas（编辑成品图、自动裁成 4:3） */
 export function render(main, params, ctx, deps = {}) {
   const isNew = params.sub === 'new';
   const id = isNew ? null : params.id;
@@ -192,7 +192,7 @@ export function render(main, params, ctx, deps = {}) {
   const added = new Set();            // 这次编辑里加进本机的图（sha）：保存、放弃时没有食谱用着的删掉
   // 接着上次的草稿：草稿里换上的那张（编辑过的还有原图）也是这个编辑页加的（放弃草稿时一样要删，不然一直留在本机）
   if (draft && w.photo) { const had = photoShas(src && src.photo); for (const sha of photoShas(w.photo)) if (!had.includes(sha)) added.add(sha); }
-  // 第 22 步：编辑成品图、新照片自动裁成正方形要 canvas（别的 App 里的浏览器、测试的假 DOM 没有就不给「编辑」，新照片照原图用）
+  // 第 22 步：编辑成品图、新照片自动裁成 4:3 要 canvas（别的 App 里的浏览器、测试的假 DOM 没有就不给「编辑」，新照片照原图用）
   const kit = deps.photoKit || canvasKit;
   const canEdit = kit.supported();
   /** @type {{ close: () => void } | null} 开着的「编辑照片」 */
@@ -221,17 +221,20 @@ export function render(main, params, ctx, deps = {}) {
         status, err, photoIn].filter(Boolean));
       return;
     }
-    // 第 22 步：编辑过的（有原图）下面一行：自动裁的「已自动裁成正方形 · 调整 · 用原图」，自己编辑过的「编辑过，原图还留着 · 还原原图」
+    // 第 22 步：编辑过的（有原图）下面一行：自动裁的「已自动裁成 4:3 · 调整裁剪 · 用原图」（2026-12-11 以前裁成正方形的照旧写「已自动裁成正方形」），
+    // 自己编辑过的「编辑过，原图还留着 · 还原原图」
     const auto = !!(p.orig && p.edit && p.edit.auto);
+    const autoText = p.edit && p.edit.aspect === 'square' ? 'pe.autoDoneSquare' : 'pe.autoDone';
     photoBox.replaceChildren(...[
       h('div.re-photo-has', null,
-        photos.view(p, { cls: '.re-photo-thumb', alt: t('rcp.photo.alt', { name: w.name.trim() || t('rcp.untitled') }) }),
+        // 预览照着照片的比例（自动裁好的 4:3 就是 4:3 的，不再被方框裁掉两边）
+        photos.view(p, { cls: '.re-photo-thumb', ratio: true, alt: t('rcp.photo.alt', { name: w.name.trim() || t('rcp.untitled') }) }),
         h('div.re-photo-acts', null,
           canEdit ? h('button.btn.re-photo-edit', { type: 'button', disabled: photoBusy, 'aria-haspopup': 'dialog', dataset: { fid: 're-photo-edit' }, onclick: () => openEditor() }, t('pe.edit')) : null,
           h('button.btn', { type: 'button', disabled: photoBusy, dataset: { fid: 're-photo-replace' }, onclick: () => photoIn.click() }, t('rcp.photo.replace')),
           h('button.btn.danger', { type: 'button', disabled: photoBusy, dataset: { fid: 're-photo-remove' }, onclick: () => removePhoto() }, t('rcp.photo.remove')))),
       p.orig ? h('div.re-photo-orig', null,
-        h('span.re-photo-orig-text', null, t(auto ? 'pe.autoDone' : 'pe.edited')),
+        h('span.re-photo-orig-text', null, t(auto ? autoText : 'pe.edited')),
         h('span.re-photo-orig-acts', null,
           auto && canEdit ? h('button.link-btn', { type: 'button', disabled: photoBusy, 'aria-label': t('pe.adjustLabel'), 'aria-haspopup': 'dialog', dataset: { fid: 're-photo-adjust' }, onclick: () => openEditor() }, t('pe.adjust')) : null,
           h('button.link-btn', { type: 'button', disabled: photoBusy, dataset: { fid: 're-photo-orig' }, onclick: () => useOriginal() }, t(auto ? 'pe.useOrig' : 'pe.restore')))) : null,
@@ -255,10 +258,10 @@ export function render(main, params, ctx, deps = {}) {
       const out = ready ? { blob: ready.blob, w: ready.w, h: ready.h } : await encode(file);
       try { put = await ctx.photos.put(out.blob); } catch (e) { throw new Error('store'); }
       next = normalizePhoto({ sha256: put.sha256, mime: put.mime, w: out.w, h: out.h, bytes: put.bytes });
-      // 第 22 步（用户定的）：新照片选好就自动裁成正方形，压好的这张留着当原图（能调整、能用回原图）。
+      // 第 22 步（用户定的）：新照片选好就自动裁成 4:3（2026-12-11 以前是正方形），压好的这张留着当原图（能调整、能用回原图）。
       // 裁不了（没有 canvas、内存不够）就照原图用、什么也不说：原图本身是好的，「编辑」里照样能裁
       if (next && canEdit) {
-        try { next = (await autoSquarePhoto(ctx, next, out.blob, kit)) || next; } catch (e) { /* 照原图用 */ }
+        try { next = (await autoCropPhoto(ctx, next, out.blob, kit)) || next; } catch (e) { /* 照原图用 */ }
       }
     } catch (e) {
       photoErr = e instanceof PhotoError ? 'rcp.photo.err.' + e.code : 'rcp.photo.err.store';

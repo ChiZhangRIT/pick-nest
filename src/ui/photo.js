@@ -158,7 +158,7 @@ export function photoPool(ctx, root) {
 
   return {
     /**
-     * 画一张图 → 元素（.photo + cls）。o：{ cls, alt, hero }。
+     * 画一张图 → 元素（.photo + cls）。o：{ cls, alt, hero, ratio }（ratio：照着照片的比例占位置，大图、编辑页的预览；hero 也是）。
      * alt：用户正看着的那一张给（大图、编辑页的预览：「「红烧肉」的成品图」），本机没有时马上下载；
      * 不给的是装饰（卡片、计划里的小图，名字旁边写着）：读屏不念，本机没有的只等后台下载
      * @param {{ sha256: string, w?: number | null, h?: number | null }} photo
@@ -166,7 +166,7 @@ export function photoPool(ctx, root) {
     view(photo, o = {}) {
       const sha = photo.sha256;
       const el = h('div.photo' + (o.cls || '') + (o.hero ? '.photo-hero' : ''), { dataset: { sha }, 'aria-hidden': o.alt ? null : 'true',
-        style: o.hero && photo.w && photo.h ? { aspectRatio: `${photo.w} / ${photo.h}` } : null });
+        style: (o.hero || o.ratio) && photo.w && photo.h ? { aspectRatio: `${photo.w} / ${photo.h}` } : null });
       const oo = { ...o, w: photo.w, h: photo.h };
       opts.set(el, oo);
       if (!urls.has(sha) && !missing.has(sha)) load(sha, !!o.alt);

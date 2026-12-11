@@ -1,7 +1,7 @@
 // @ts-check
 // 食谱的成品图（第 12 步）里不碰 DOM 的部分：压缩到多大（fitSize）、一步步缩小的每一步（resizeSteps）、仓库里的文件名（photoPath）、
 // 哪些图有食谱在用（recipePhotos：上传、后台下载按它；photoInUse：编辑页放弃时能不能删掉刚加的那张；第 22 步编辑过的图还有原图，photoShas）、
-// 占了多少地方怎么写（fmtBytes）。编辑（裁剪、滤镜、自动裁成正方形）不碰 DOM 的部分在 core/photoEdit.js。
+// 占了多少地方怎么写（fmtBytes）。编辑（裁剪、滤镜、自动裁成 4:3）不碰 DOM 的部分在 core/photoEdit.js。
 // 解码、画到 canvas、编成 JPEG 在 ui/photo.js（要浏览器）；图片本身存在 core/blobStore.js，同步在 core/sync.js。
 // recipe.photo 的整理（normalizePhoto）在 store.js，和别的字段的整理放在一起。
 import { isObj, own } from './util.js';

@@ -1,14 +1,15 @@
-// 编辑成品图（第 22 步）：编辑食谱页上「成品图」那一栏的「编辑」「已自动裁成正方形」「用原图」，全屏的编辑照片（ui/photoEditor.js）。
+// 编辑成品图（第 22 步）：编辑食谱页上「成品图」那一栏的「编辑」「已自动裁成 4:3」「用原图」，全屏的编辑照片（ui/photoEditor.js）。
+// 2026-12-11 起自动裁成 4:3（以前是正方形：那时裁好的照片下面还写「已自动裁成正方形」，pe.autoDoneSquare）。
 // 繁體（台灣）用台灣用語（照片、儲存、裝置、還原、裁切（不寫「裁剪」：iPhone 的「照片」也是 裁切 / 濾鏡 / 調整）……；比例、濾鏡的名字照用户定的：正方形、原比例、自由、鮮明、暖色、清新、黑白、復古）；
 // 动态字段 {x} 三种语言一致（测试会查）
 export const STRINGS = {
   'zh-Hans': {
     'pe.edit': '编辑', 'pe.title': '编辑照片', 'pe.done': '完成',
-    'pe.autoDone': '已自动裁成正方形', 'pe.adjust': '调整裁剪', 'pe.adjustLabel': '调整自动裁好的正方形', 'pe.useOrig': '用原图',
+    'pe.autoDone': '已自动裁成 4:3', 'pe.autoDoneSquare': '已自动裁成正方形', 'pe.adjust': '调整裁剪', 'pe.adjustLabel': '调整自动裁好的照片', 'pe.useOrig': '用原图',
     'pe.edited': '编辑过，原图还留着', 'pe.restore': '还原原图', 'pe.restored': '换回了原图',
     'pe.tabs': '编辑方式', 'pe.tab.crop': '裁剪', 'pe.tab.filter': '滤镜', 'pe.tab.adjust': '调整',
     'pe.aspect': '比例', 'pe.aspect.square': '正方形', 'pe.aspect.r4x3': '4:3', 'pe.aspect.r3x4': '3:4', 'pe.aspect.r16x9': '16:9', 'pe.aspect.orig': '原比例', 'pe.aspect.free': '自由',
-    'pe.autoSquare': '一键裁成正方形', 'pe.rotate': '旋转 90°', 'pe.rotateLabel': '向左旋转 90 度',
+    'pe.autoCrop': '一键裁成 4:3', 'pe.rotate': '旋转 90°', 'pe.rotateLabel': '向左旋转 90 度',
     'pe.straighten': '拉直', 'pe.reset': '重设', 'pe.resetCrop': '重设裁剪、旋转和拉直', 'pe.resetOne': '重设{name}', 'pe.retry': '再试一次',
     'pe.filter.none': '原图', 'pe.filter.vivid': '鲜明', 'pe.filter.warm': '暖色', 'pe.filter.fresh': '清新', 'pe.filter.mono': '黑白', 'pe.filter.vintage': '复古',
     'pe.strength': '强度',
@@ -23,11 +24,11 @@ export const STRINGS = {
   },
   'zh-Hant-TW': {
     'pe.edit': '編輯', 'pe.title': '編輯照片', 'pe.done': '完成',
-    'pe.autoDone': '已自動裁成正方形', 'pe.adjust': '調整裁切', 'pe.adjustLabel': '調整自動裁好的正方形', 'pe.useOrig': '用原圖',
+    'pe.autoDone': '已自動裁成 4:3', 'pe.autoDoneSquare': '已自動裁成正方形', 'pe.adjust': '調整裁切', 'pe.adjustLabel': '調整自動裁好的照片', 'pe.useOrig': '用原圖',
     'pe.edited': '編輯過，原圖還留著', 'pe.restore': '還原原圖', 'pe.restored': '換回了原圖',
     'pe.tabs': '編輯方式', 'pe.tab.crop': '裁切', 'pe.tab.filter': '濾鏡', 'pe.tab.adjust': '調整',
     'pe.aspect': '比例', 'pe.aspect.square': '正方形', 'pe.aspect.r4x3': '4:3', 'pe.aspect.r3x4': '3:4', 'pe.aspect.r16x9': '16:9', 'pe.aspect.orig': '原比例', 'pe.aspect.free': '自由',
-    'pe.autoSquare': '一鍵裁成正方形', 'pe.rotate': '旋轉 90°', 'pe.rotateLabel': '向左旋轉 90 度',
+    'pe.autoCrop': '一鍵裁成 4:3', 'pe.rotate': '旋轉 90°', 'pe.rotateLabel': '向左旋轉 90 度',
     'pe.straighten': '拉直', 'pe.reset': '重設', 'pe.resetCrop': '重設裁切、旋轉和拉直', 'pe.resetOne': '重設{name}', 'pe.retry': '再試一次',
     'pe.filter.none': '原圖', 'pe.filter.vivid': '鮮明', 'pe.filter.warm': '暖色', 'pe.filter.fresh': '清新', 'pe.filter.mono': '黑白', 'pe.filter.vintage': '復古',
     'pe.strength': '強度',
@@ -42,11 +43,11 @@ export const STRINGS = {
   },
   en: {
     'pe.edit': 'Edit', 'pe.title': 'Edit Photo', 'pe.done': 'Done',
-    'pe.autoDone': 'Auto-cropped to a square', 'pe.adjust': 'Adjust Crop', 'pe.adjustLabel': 'Adjust the automatic square crop', 'pe.useOrig': 'Use Original',
+    'pe.autoDone': 'Auto-cropped to 4:3', 'pe.autoDoneSquare': 'Auto-cropped to a square', 'pe.adjust': 'Adjust Crop', 'pe.adjustLabel': 'Adjust the automatic crop', 'pe.useOrig': 'Use Original',
     'pe.edited': 'Edited — the original is kept', 'pe.restore': 'Revert to Original', 'pe.restored': 'Reverted to the original',
     'pe.tabs': 'Editing tools', 'pe.tab.crop': 'Crop', 'pe.tab.filter': 'Filters', 'pe.tab.adjust': 'Adjust',
     'pe.aspect': 'Aspect ratio', 'pe.aspect.square': 'Square', 'pe.aspect.r4x3': '4:3', 'pe.aspect.r3x4': '3:4', 'pe.aspect.r16x9': '16:9', 'pe.aspect.orig': 'Original', 'pe.aspect.free': 'Freeform',
-    'pe.autoSquare': 'Auto Square', 'pe.rotate': 'Rotate 90°', 'pe.rotateLabel': 'Rotate 90 degrees left',
+    'pe.autoCrop': 'Auto Crop 4:3', 'pe.rotate': 'Rotate 90°', 'pe.rotateLabel': 'Rotate 90 degrees left',
     'pe.straighten': 'Straighten', 'pe.reset': 'Reset', 'pe.resetCrop': 'Reset crop, rotation and straightening', 'pe.resetOne': 'Reset {name}', 'pe.retry': 'Try Again',
     'pe.filter.none': 'Original', 'pe.filter.vivid': 'Vivid', 'pe.filter.warm': 'Warm', 'pe.filter.fresh': 'Fresh', 'pe.filter.mono': 'Mono', 'pe.filter.vintage': 'Vintage',
     'pe.strength': 'Strength',

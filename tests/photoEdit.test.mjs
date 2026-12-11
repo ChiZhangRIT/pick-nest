@@ -1,12 +1,14 @@
 // 成品图的编辑里不碰浏览器的部分（第 22 步，src/core/photoEdit.js）：裁剪的几何（转 90°、拉直以后裁剪框不出图、比例、最小、拖动 / 缩放 / 拉角到边就停、
 // 预览和做成图同一个变换）、做出来多大（不放大）、编辑参数的整理、颜色（全是 0 一个字节不动、黑白是真的灰、色温改红蓝、滤镜按强度缩放）、
-// 「一键裁成正方形」（编出来的图：纯色底上一块鲜艳的颜色在左 / 右 / 上 / 下 / 中间都要在正方形里；整张一个颜色 → 在中间）。全是编的数据
+// 「一键裁成 4:3」（编出来的图：纯色底上一块鲜艳的颜色在左 / 右 / 上 / 下 / 中间都要在框里，4:3 和以前的正方形都试；整张一个颜色 → 在中间；
+// 贴着三条边的一盘菜不被当成背景；格子桌布、一半深一半浅的台面、木纹照样认得出背景）。全是编的数据
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   frameOf, aspectRatio, fits, maxSize, fullCrop, clampCrop, panCrop, zoomCrop, resizeCrop, aspectCrop, rotateLeft, defaultEdit, normalizeEdit,
-  isIdentity, sameEdit, plainColors, outputSize, editMatrix, editParams, neutralParams, adjustPixels, downsample, autoSquare, saliencyMap,
+  isIdentity, sameEdit, plainColors, outputSize, editMatrix, editParams, neutralParams, adjustPixels, downsample, autoCrop, saliencyMap,
   FILTER_PRESETS, FILTERS, ASPECTS, ADJUSTMENTS, STRAIGHTEN_MAX, SALIENCY_SIZE, minCrop, fitFrame, stageView, toFrame, baseMatrix, finishEdit, borderPalette,
+  AUTO_RATIO, AUTO_ASPECT, biggestBox, nearAspect,
 } from '../src/core/photoEdit.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
@@ -310,60 +312,6 @@ test('缩小：每格取平均，长边到给的大小；本来就小的原样',
   assert.deepEqual([...big.data.slice(0, 4)], [10, 20, 30, 255]);
 });
 
-test('一键裁成正方形：纯色底上一块鲜艳的（一盘菜）在左、右、上、下、中间，都在正方形里；底上有纹理也一样', () => {
-  const bg = [214, 208, 196], red = [196, 52, 36], green = [70, 150, 60];
-  const cases = [
-    ['横的、在左边', 1600, 1000, [{ cx: 260, cy: 520, r: 200, color: red }]],
-    ['横的、在右边', 1600, 1000, [{ cx: 1380, cy: 420, r: 180, color: green }]],
-    ['横的、在中间', 1600, 900, [{ cx: 800, cy: 450, r: 300, color: red }]],
-    ['竖的、在上面', 1000, 1600, [{ cx: 480, cy: 260, r: 220, color: red }]],
-    ['竖的、在下面', 1000, 1600, [{ cx: 520, cy: 1360, r: 200, color: green }]],
-    ['竖的、在中间', 900, 1600, [{ cx: 450, cy: 800, r: 260, color: red }]],
-    ['很宽的、靠右', 1600, 600, [{ cx: 1300, cy: 300, r: 150, color: red }]],
-    ['两样菜一起在左边', 1600, 1000, [{ cx: 250, cy: 300, r: 140, color: red }, { cx: 420, cy: 700, r: 160, color: green }]],
-  ];
-  for (const noise of [0, 14]) {
-    for (const [name, W, H, spots] of cases) {
-      // 照真的流程：先缩小到 SALIENCY_SIZE 那么大再算（在全尺寸上编图太慢，编一张小的、按比例放大位置）
-      const k = SALIENCY_SIZE / Math.max(W, H);
-      const small = picture(Math.round(W * k), Math.round(H * k), bg, spots.map(s => ({ cx: s.cx * k, cy: s.cy * k, r: s.r * k, color: s.color })), noise);
-      const sq = autoSquare(small, { w: W, h: H });
-      assert.equal(sq.w, sq.h, `${name}：是正方形`);
-      assert.ok(sq.x >= 0 && sq.y >= 0 && sq.x + sq.w <= W && sq.y + sq.h <= H, `${name}：在图里`);
-      assert.ok(sq.w >= Math.min(W, H) * 0.6 - 1, `${name}：不比短边的 60% 小`);
-      for (const s of spots) assert.ok(inside(sq, s), `${name}（噪点 ${noise}）：那一块在正方形里 ${JSON.stringify(sq)}`);
-    }
-  }
-});
-
-test('一键裁成正方形：整张一个颜色 → 在正中间、最大的；本来就是正方形 → 整张；整数像素', () => {
-  for (const [W, H] of [[1600, 1200], [1200, 1600], [1600, 900], [1001, 1600]]) {
-    const k = SALIENCY_SIZE / Math.max(W, H);
-    const sq = autoSquare(picture(Math.round(W * k), Math.round(H * k), [128, 128, 128]), { w: W, h: H });
-    const S = Math.min(W, H);
-    assert.deepEqual([sq.w, sq.h], [S, S], `${W}×${H}：最大的`);
-    assert.ok(Math.abs(sq.x - (W - S) / 2) <= 1 && Math.abs(sq.y - (H - S) / 2) <= 1, `${W}×${H}：在中间 ${JSON.stringify(sq)}`);
-    assert.ok(Number.isInteger(sq.x) && Number.isInteger(sq.y));
-  }
-  assert.deepEqual(autoSquare(picture(50, 50, [1, 2, 3]), { w: 1200, h: 1200 }), { x: 0, y: 0, w: 1200, h: 1200 });
-  // 不给 full：按传进来的那份算
-  const sq = autoSquare(picture(100, 60, [200, 200, 200], [{ cx: 15, cy: 30, r: 10, color: [220, 30, 30] }]));
-  assert.ok(inside(sq, { cx: 15, cy: 30, r: 10 }) && sq.w === sq.h && sq.x + sq.w <= 100);
-});
-
-test('一键裁成正方形：一小块很集中时收紧一些（那一块占满正方形），但不小于短边的 60%、留着边', () => {
-  const W = 1600, H = 1000, k = SALIENCY_SIZE / W;
-  const spot = { cx: 1000, cy: 500, r: 110 };
-  const sq = autoSquare(picture(Math.round(W * k), Math.round(H * k), [220, 220, 215], [{ cx: spot.cx * k, cy: spot.cy * k, r: spot.r * k, color: [190, 40, 30] }]), { w: W, h: H });
-  assert.ok(sq.w < 1000, `收紧了：${sq.w}`);
-  assert.ok(sq.w >= 600 - 1, '不小于短边的 60%');
-  assert.ok(inside(sq, spot), '那一块在里面');
-  assert.ok(Math.abs(sq.x + sq.w / 2 - spot.cx) < 60 && Math.abs(sq.y + sq.h / 2 - spot.cy) < 60, '以它为中心');
-  const sal = saliencyMap(picture(20, 10, [0, 0, 0]));
-  assert.equal(sal.length, 200);
-  assert.ok(sal[5 * 20 + 10] > sal[0], '一样的颜色：中间的分数比角上的高一点（一样多时取中间）');
-});
-
 test('整理裁剪框的边界：差 0.745–0.75 像素、取整以后才跑出去的，夹进来再往里取整；宽高不到 1 像素的夹大；细得放不下的不拉直、整张；随机的数整理两次一样', () => {
   const W = 1600, H = 1200;
   for (const over of [0.745, 0.749, 0.7499, 0.75, 0.751]) {
@@ -399,23 +347,192 @@ test('完成时的参数（finishEdit）：还是自动裁的那个框、没转�
   assert.deepEqual(finishEdit({ ...e, strength: 300 }, null, W, H).strength, 100, '整理好');
 });
 
-test('一键裁成正方形：背景是几种颜色的（红白格子桌布上的深色盘子、一半深一半浅的台面、木纹桌面上的白盘子）也找得到菜，不被花背景拉走', () => {
-  const img = (w, h, fn) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [r, g, b] = fn(x, y); const i = (y * w + x) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255; } return { data: d, w, h }; };
-  const holds = (sq, x0, x1) => sq.x <= x0 && sq.x + sq.w >= x1;
+// ---------- 一键裁成 4:3（2026-12-11 起；以前是正方形：比例是参数，以前那些编出来的图 4:3 和正方形都要照样对） ----------
+const RATIOS = [AUTO_RATIO, 1];
+/** 编一张图：w×h 的每个像素 fn(x, y) → [r, g, b] */
+const img = (w, h, fn) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [r, g, b] = fn(x, y); const i = (y * w + x) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255; } return { data: d, w, h }; };
+/** 照真的流程：原图 W×H 的坐标里编，直接画成缩小到 SALIENCY_SIZE 的那一份（在全尺寸上编图太慢） */
+const scene = (W, H, fn) => { const k = SALIENCY_SIZE / Math.max(W, H); return img(Math.round(W * k), Math.round(H * k), (x, y) => fn((x + 0.5) / k, (y + 0.5) / k)); };
+/** 圆的一块：在里面是 color，不在照 rest */
+const disc = (cx, cy, r, color, rest) => (x, y) => ((x - cx) ** 2 + (y - cy) ** 2 < r * r ? color : rest(x, y));
+/** 框是这个比例（整数像素：差不到半个像素）、在图里、不比这个比例最大的框的 60% 小 */
+function shapeOk(r, W, H, ratio, name) {
+  const M = biggestBox(W, H, ratio);
+  assert.ok(Math.abs(r.w - r.h * ratio) <= 0.5 || Math.abs(r.h - r.w / ratio) <= 0.5, `${name}：比例 ${ratio.toFixed(3)} ${JSON.stringify(r)}`);
+  assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H, `${name}：在图里 ${JSON.stringify(r)}`);
+  assert.ok(r.h >= M.h * 0.6 - 1, `${name}：不比最大的框的 60% 小`);
+  assert.ok([r.x, r.y, r.w, r.h].every(Number.isInteger), `${name}：整数像素`);
+}
+/** 这种颜色（差不到 40 的也算）在不在背景色里 */
+const inPalette = (pal, c) => pal.some(p => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < 40);
+
+test('一键裁成 4:3 的比例：横的 4 宽 3 高，编辑器里是「4:3」；最大的框是整数像素；本来就差不多是这个比例的（差不到 1%）不用裁', () => {
+  assert.equal(AUTO_RATIO, 4 / 3);
+  assert.equal(AUTO_ASPECT, 'r4x3');
+  assert.equal(aspectRatio(AUTO_ASPECT, { w: 900, h: 1600 }), AUTO_RATIO, '竖的画框里也是横的 4:3');
+  assert.deepEqual(biggestBox(1600, 900, AUTO_RATIO), { w: 1200, h: 900 }, '比 4:3 宽：高是整条，左右滑');
+  assert.deepEqual(biggestBox(1200, 1600, AUTO_RATIO), { w: 1200, h: 900 }, '竖的：宽是整条，上下滑');
+  assert.deepEqual(biggestBox(1200, 1200, AUTO_RATIO), { w: 1200, h: 900 }, '正方形的也裁成 4:3');
+  assert.deepEqual(biggestBox(1001, 1600, AUTO_RATIO), { w: 1001, h: 751 }, '另一条边四舍五入');
+  assert.deepEqual(biggestBox(1600, 1000, 1), { w: 1000, h: 1000 });
+  assert.equal(nearAspect(1600, 1200), true, '手机横着拍的就是 4:3');
+  assert.equal(nearAspect(1600, 1201), true, '差一个像素也算');
+  assert.equal(nearAspect(1600, 1190), true);
+  assert.equal(nearAspect(1600, 1180), false, '差 1% 以上要裁');
+  assert.equal(nearAspect(1200, 1600), false);
+  assert.equal(nearAspect(1600, 900), false);
+  assert.equal(nearAspect(1200, 1200), false);
+  assert.equal(nearAspect(1200, 1200, 1), true);
+});
+
+test('一键裁成 4:3（还有以前的正方形）：纯色底上一块鲜艳的（一盘菜）在左、右、上、下、中间，都在框里；底上有纹理也一样', () => {
+  const bg = [214, 208, 196], red = [196, 52, 36], green = [70, 150, 60];
+  const cases = [
+    ['横的、在左边', 1600, 1000, [{ cx: 260, cy: 520, r: 200, color: red }]],
+    ['横的、在右边', 1600, 1000, [{ cx: 1380, cy: 420, r: 180, color: green }]],
+    ['横的、在中间', 1600, 900, [{ cx: 800, cy: 450, r: 300, color: red }]],
+    ['竖的、在上面', 1000, 1600, [{ cx: 480, cy: 260, r: 220, color: red }]],
+    ['竖的、在下面', 1000, 1600, [{ cx: 520, cy: 1360, r: 200, color: green }]],
+    ['竖的、在中间', 900, 1600, [{ cx: 450, cy: 800, r: 260, color: red }]],
+    ['很宽的、靠右', 1600, 600, [{ cx: 1300, cy: 300, r: 150, color: red }]],
+    ['两样菜一起在左边', 1600, 1000, [{ cx: 250, cy: 300, r: 140, color: red }, { cx: 420, cy: 700, r: 160, color: green }]],
+  ];
+  for (const ratio of RATIOS) {
+    for (const noise of [0, 14]) {
+      for (const [name, W, H, spots] of cases) {
+        // 照真的流程：先缩小到 SALIENCY_SIZE 那么大再算（在全尺寸上编图太慢，编一张小的、按比例放大位置）
+        const k = SALIENCY_SIZE / Math.max(W, H);
+        const small = picture(Math.round(W * k), Math.round(H * k), bg, spots.map(s => ({ cx: s.cx * k, cy: s.cy * k, r: s.r * k, color: s.color })), noise);
+        const r = autoCrop(small, { w: W, h: H }, ratio);
+        const label = `${name}（比例 ${ratio.toFixed(2)}、噪点 ${noise}）`;
+        shapeOk(r, W, H, ratio, label);
+        for (const s of spots) assert.ok(inside(r, s), `${label}：那一块在框里 ${JSON.stringify(r)}`);
+      }
+    }
+  }
+});
+
+test('一键裁成 4:3：整张一个颜色 → 正中间、最大的；本来就是这个比例 → 整张；不给原图大小就按传进来的那份算', () => {
+  for (const ratio of RATIOS) {
+    for (const [W, H] of [[1600, 1200], [1200, 1600], [1600, 900], [1001, 1600], [1200, 1200], [1600, 1000]]) {
+      const k = SALIENCY_SIZE / Math.max(W, H);
+      const r = autoCrop(picture(Math.round(W * k), Math.round(H * k), [128, 128, 128]), { w: W, h: H }, ratio);
+      const M = nearAspect(W, H, ratio) ? { w: W, h: H } : biggestBox(W, H, ratio);
+      assert.deepEqual([r.w, r.h], [M.w, M.h], `${W}×${H}（${ratio.toFixed(2)}）：最大的`);
+      assert.ok(Math.abs(r.x - (W - M.w) / 2) <= 1 && Math.abs(r.y - (H - M.h) / 2) <= 1, `${W}×${H}（${ratio.toFixed(2)}）：在中间 ${JSON.stringify(r)}`);
+      assert.ok(Number.isInteger(r.x) && Number.isInteger(r.y));
+    }
+  }
+  assert.deepEqual(autoCrop(picture(112, 84, [1, 2, 3], [{ cx: 10, cy: 10, r: 8, color: [200, 0, 0] }]), { w: 1600, h: 1200 }), { x: 0, y: 0, w: 1600, h: 1200 }, '4:3 的照片：整张');
+  assert.deepEqual(autoCrop(picture(112, 84, [1, 2, 3]), { w: 1600, h: 1201 }), { x: 0, y: 0, w: 1600, h: 1201 }, '差一个像素：整张，不为一个像素裁');
+  assert.deepEqual(autoCrop(picture(50, 50, [1, 2, 3]), { w: 1200, h: 1200 }, 1), { x: 0, y: 0, w: 1200, h: 1200 }, '正方形的正方形：整张');
+  const r = autoCrop(picture(100, 60, [200, 200, 200], [{ cx: 15, cy: 30, r: 10, color: [220, 30, 30] }]));
+  assert.ok(inside(r, { cx: 15, cy: 30, r: 10 }) && Math.abs(r.w - r.h * 4 / 3) <= 0.5 && r.x + r.w <= 100);
+});
+
+test('一键裁成 4:3：框比菜大、往两边挪都包得住时，菜摆在框的中间（不贴着框的一边）；挪到头了就停在头上', () => {
+  const bg = [214, 208, 196], red = [196, 52, 36], B = () => bg;
+  for (const [cx, r, want] of [[900, 340, 300], [1056, 342, 400], [620, 300, 20], [400, 300, 0]]) {
+    const px = scene(1600, 900, disc(cx, 450, r, red, B));
+    const box = autoCrop(px, { w: 1600, h: 900 });
+    assert.deepEqual([box.y, box.w, box.h], [0, 1200, 900]);
+    assert.ok(Math.abs(box.x - want) <= 15, `菜在 ${cx}：框在 ${box.x}（要 ${want} 左右）`);
+    assert.ok(inside(box, { cx, cy: 450, r }), '整个在里面');
+  }
+  // 竖的照片上下挑一块：盘子在上面一点，框的中心对着盘子
+  const box = autoCrop(scene(1200, 1600, disc(600, 640, 300, red, B)), { w: 1200, h: 1600 });
+  assert.ok(Math.abs(box.y + 450 - 640) <= 15, `竖的：${JSON.stringify(box)}`);
+});
+
+test('一键裁成 4:3：一小块很集中时收紧一些（那一块占满框），但不小于最大的框的 60%、短边不小于编辑器里的最小（minCrop）、留着边', () => {
+  for (const ratio of RATIOS) {
+    const W = 1600, H = 1000, k = SALIENCY_SIZE / W, M = biggestBox(W, H, ratio);
+    const spot = { cx: 1000, cy: 500, r: 110 };
+    const r = autoCrop(picture(Math.round(W * k), Math.round(H * k), [220, 220, 215], [{ cx: spot.cx * k, cy: spot.cy * k, r: spot.r * k, color: [190, 40, 30] }]), { w: W, h: H }, ratio);
+    assert.ok(r.h < M.h, `收紧了：${JSON.stringify(r)}`);
+    shapeOk(r, W, H, ratio, '收紧的');
+    assert.ok(inside(r, spot), '那一块在里面');
+    assert.ok(Math.abs(r.x + r.w / 2 - spot.cx) < 60 && Math.abs(r.y + r.h / 2 - spot.cy) < 60, '以它为中心');
+  }
+  // 小照片：60% 比编辑器里最小的框（短边 400 px）还小，就是 400
+  const full = { w: 900, h: 500 };
+  const r = autoCrop(scene(900, 500, disc(450, 250, 40, [200, 40, 30], () => [220, 220, 215])), full);
+  assert.equal(Math.min(r.w, r.h), minCrop(full), `不小于 minCrop：${JSON.stringify(r)}`);
+  assert.ok(r.w < 667, '照样收紧了');
+  const sal = saliencyMap(picture(20, 10, [0, 0, 0]));
+  assert.equal(sal.length, 200);
+  assert.ok(sal[5 * 20 + 10] > sal[0], '一样的颜色：中间的分数比角上的高一点（一样多时取中间）');
+});
+
+test('一键裁成 4:3：一盘菜贴着三条边（横的照片贴着上下和左 / 右，竖的贴着左右和上 / 下）不被当成背景——它在三条边上，可是四个角都是桌子；另一边的小东西拉不走', () => {
+  const bg = [214, 208, 196], red = [196, 52, 36], green = [70, 150, 60], B = () => bg;
+  // 每一样：名字、原图大小、图、框在哪（横的：框要整个包着菜露出来的那一段；竖的：盘子比框高，框要整个在盘子上）
+  const cases = [
+    ['横的，贴着上、下、左', 1600, 900, disc(360, 450, 500, red, disc(1450, 200, 60, green, B)), (r) => r.x === 0],
+    ['横的，贴着上、下、右', 1600, 900, disc(1240, 450, 500, red, disc(150, 700, 60, green, B)), (r) => r.x === 400],
+    ['竖的，贴着左、右、上', 1200, 1600, disc(600, 500, 650, red, disc(200, 1450, 70, green, B)), (r) => r.y + r.h <= 1150],
+    ['竖的，贴着左、右、下', 1200, 1600, disc(600, 1100, 650, red, disc(1000, 150, 70, green, B)), (r) => r.y >= 450],
+  ];
+  for (const [name, W, H, fn, ok] of cases) {
+    const px = scene(W, H, fn);
+    const pal = borderPalette(px);
+    assert.ok(inPalette(pal, bg) && !inPalette(pal, red), `${name}：背景只是桌子 ${JSON.stringify(pal)}`);
+    const r = autoCrop(px, { w: W, h: H });
+    shapeOk(r, W, H, AUTO_RATIO, name);
+    assert.ok(ok(r), `${name}：框在菜上 ${JSON.stringify(r)}`);
+  }
+  // 格子桌布上、贴着三条边的深色盘子（在原图大小上画格子，再缩小）
+  const checks = (x, y) => (((x >> 4) + (y >> 4)) % 2 ? [200, 30, 30] : [250, 250, 250]);
+  const onCloth = img(1600, 900, disc(1240, 450, 500, [40, 40, 40], checks));
+  assert.ok(!inPalette(borderPalette(downsample(onCloth, SALIENCY_SIZE)), [40, 40, 40]), '格子桌布上的盘子不是背景');
+  assert.deepEqual(autoCrop(onCloth, { w: 1600, h: 900 }), { x: 400, y: 0, w: 1200, h: 900 }, '格子桌布上贴着上、下、右的盘子');
+  // 台面有很多噪点、盘子里的菜也是花的
+  let s = 11; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const noisy = scene(1600, 900, (x, y) => (Math.hypot(x - 360, y - 450) < 500 ? [190 + 30 * rnd(), 70 + 40 * rnd(), 40] : [200 + 30 * rnd(), 195 + 30 * rnd(), 185 + 30 * rnd()]));
+  assert.equal(autoCrop(noisy, { w: 1600, h: 900 }).x, 0, '花的菜、有噪点的台面');
+});
+
+test('一键裁成 4:3：大盘子四条边都碰着了、只有四个角是桌子——占着中间、不占角，是菜不是背景；角上的小东西拉不走', () => {
+  const bg = [214, 208, 196], red = [196, 52, 36];
+  const px = scene(1200, 1600, disc(600, 800, 810, red, disc(90, 90, 60, [70, 150, 60], () => bg)));
+  const pal = borderPalette(px);
+  assert.ok(inPalette(pal, bg) && !inPalette(pal, red), JSON.stringify(pal));
+  const r = autoCrop(px, { w: 1200, h: 1600 });
+  assert.deepEqual([r.w, r.h], [1200, 900], '最大的框');
+  assert.ok(Math.abs(r.y - 350) <= 40, `以盘子为中心 ${JSON.stringify(r)}`);
+});
+
+test('背景是几种颜色的（红白格子桌布上的深色盘子、一半深一半浅的台面（菜在浅的、深的那边都行）、四个角暗一点、木纹桌面上的白盘子）也找得到菜，不被花背景拉走；4:3 和正方形都是', () => {
+  const holds = (r, x0, x1) => r.x <= x0 && r.x + r.w >= x1;
   const checks = img(400, 200, (x, y) => (Math.hypot(x - 120, y - 100) < 70 ? [40, 40, 40] : ((x >> 3) + (y >> 3)) % 2 ? [200, 30, 30] : [250, 250, 250]));
   assert.equal(borderPalette(checks).length, 2, '桌布是两种颜色');
-  assert.ok(holds(autoSquare(checks), 50, 190), `格子桌布：盘子在里面 ${JSON.stringify(autoSquare(checks))}`);
-  const twoTone = autoSquare(img(800, 500, (x, y) => (Math.hypot(x - 575, y - 250) < 150 ? [230, 120, 40] : x < 300 ? [50, 50, 50] : [225, 220, 210])));
-  assert.ok(holds(twoTone, 425, 725), `一半深一半浅：菜没被切掉 ${JSON.stringify(twoTone)}`);
+  const twoTone = img(800, 500, (x, y) => (Math.hypot(x - 575, y - 250) < 150 ? [230, 120, 40] : x < 300 ? [50, 50, 50] : [225, 220, 210]));
+  assert.equal(borderPalette(twoTone).length, 2, '台面是两种颜色');
+  // 菜在深的那一半上（浅的占了中间一大半，照样是背景：它占着两个角、在四边上也多）
+  const onDark = img(800, 450, (x, y) => (Math.hypot(x - 180, y - 225) < 130 ? [230, 120, 40] : x < 360 ? [50, 50, 50] : [225, 220, 210]));
+  assert.equal(borderPalette(onDark).length, 2);
+  const slate = scene(1600, 900, (x, y) => (Math.hypot(x - 210, y - 450) < 180 ? [200, 120, 40] : x < 420 ? [45, 48, 52] : [236, 234, 230]));
+  // 四个角暗下去，菜偏左，中间是亮的桌面
+  const vignette = scene(1600, 900, (x, y) => { if (Math.hypot(x - 360, y - 450) < 200) return [190, 60, 40]; const d = Math.hypot(x / 1600 - 0.5, y / 900 - 0.5); const v = 235 - 120 * d * d; return [v, v * 0.97, v * 0.92]; });
   let s = 3; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  const wood = autoSquare(img(800, 600, (x, y) => {
+  const wood = (W) => img(W, 600, (x, y) => {
     const d = Math.hypot(x - 250, y - 300);
     if (d < 125) return [200, 60 + 40 * rnd(), 30];
     if (d < 225) return [245, 245, 242];
     const v = 120 + 30 * Math.sin(y / 3.5) + 20 * rnd(); return [v, v * 0.7, v * 0.45];
-  }));
-  assert.ok(holds(wood, 25, 475), `木纹桌面：整个盘子在里面 ${JSON.stringify(wood)}`);
+  });
+  for (const ratio of RATIOS) {
+    const at = (px, full) => autoCrop(px, full, ratio), tag = ratio === 1 ? '（正方形）' : '（4:3）';
+    assert.ok(holds(at(checks), 50, 190), `格子桌布${tag}：盘子在里面 ${JSON.stringify(at(checks))}`);
+    assert.ok(holds(at(twoTone), 425, 725), `一半深一半浅${tag}：菜没被切掉 ${JSON.stringify(at(twoTone))}`);
+    assert.ok(holds(at(onDark), 50, 310), `菜在深的那一半上${tag}：${JSON.stringify(at(onDark))}`);
+    assert.ok(holds(at(slate, { w: 1600, h: 900 }), 30, 390), `窄的深色石板上${tag}：${JSON.stringify(at(slate, { w: 1600, h: 900 }))}`);
+    assert.ok(holds(at(vignette, { w: 1600, h: 900 }), 160, 560), `四个角暗一点${tag}：${JSON.stringify(at(vignette, { w: 1600, h: 900 }))}`);
+    assert.ok(holds(at(wood(1000)), 25, 475), `木纹桌面${tag}：整个盘子在里面 ${JSON.stringify(at(wood(1000)))}`);
+  }
+  assert.ok(holds(autoCrop(wood(800), undefined, 1), 25, 475), '木纹桌面（正方形，4:3 的照片）');
   // 盘子伸出了右边：它的颜色只在一条边上，不算背景
-  const bleed = autoSquare(img(112, 84, (x, y) => ((x - 87) ** 2 + (y - 42) ** 2 < 33.6 ** 2 ? [200, 40, 30] : [210, 206, 198])), { w: 1600, h: 1200 });
-  assert.deepEqual(bleed, { x: 400, y: 0, w: 1200, h: 1200 }, '伸出画面的那盘菜照样找得到');
+  const bleed = (w, h) => img(w, h, (x, y) => ((x - (w - 25)) ** 2 + (y - h / 2) ** 2 < 33.6 ** 2 ? [200, 40, 30] : [210, 206, 198]));
+  assert.deepEqual(autoCrop(bleed(112, 84), { w: 1600, h: 1200 }, 1), { x: 400, y: 0, w: 1200, h: 1200 }, '伸出画面的那盘菜照样找得到（正方形）');
+  assert.deepEqual(autoCrop(bleed(112, 63), { w: 1600, h: 900 }), { x: 400, y: 0, w: 1200, h: 900 }, '伸出画面的那盘菜照样找得到（4:3）');
 });

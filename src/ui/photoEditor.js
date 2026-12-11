@@ -4,7 +4,7 @@
 //       裁剪框一直摆在中间、按比例能多大就多大，拖动挪的是框下面的照片，双指张开 / 滚轮 / 触控板捏合是放大照片（框里的那一块变小）；
 //       拉四条边、四个角改框的大小（拖的时候照片不动、有三分线），松手以后框连着照片回到中间、能多大就多大（减少动态效果时直接到）。
 //       框外面的照片压暗，框里一点空白也不会有（拉直了照片自己放大一点：core/photoEdit.js 的 clampCrop）；最小是短边的 30%、做出来至少 400 px（minCrop）。
-//       裁剪框有焦点时方向键挪照片、+ − 放大缩小。下面三页「裁剪 | 滤镜 | 调整」：比例（正方形、4:3、3:4、16:9、原比例、自由）、「一键裁成正方形」、
+//       裁剪框有焦点时方向键挪照片、+ − 放大缩小。下面三页「裁剪 | 滤镜 | 调整」：比例（正方形、4:3、3:4、16:9、原比例、自由）、「一键裁成 4:3」、
 //       向左转 90°、拉直（±15°）、重设；滤镜（原图、鲜明、暖色、清新、黑白、复古，每个一张小图）和强度；亮度、对比、饱和度、色温四条滑杆，各自能重设。
 //       有原图的还有「还原原图」（自动裁的写「用原图」，和编辑页一样；改了没完成先问）。
 //       编辑的一直是原图（photo.orig；没编辑过的图自己就是原图）：本机没有就马上下载（ctx.photos.fetch）；拿不到（离线、没开同步、云端还没有）
@@ -14,7 +14,7 @@
 //       「完成」从原图做：转、拉直 → 裁剪 → 颜色 → JPEG 0.82 → ctx.photos.put，交回 onDone(新的 photo（带 orig、edit）, 'edit')；什么也没改就直接关上，
 //       改回了原样（整张、没转、颜色没动）交回原图。「还原原图」交回 onDone(原图, 'restore')。这里不改数据：编辑食谱页拿去换工作副本的 photo，点「保存」才算。
 //       改了没完成就「取消」、Esc 先问「放弃没保存的修改？」（App 里同一句；sheet 的 beforeClose，焦点先给「继续编辑」）
-//   autoSquarePhoto(ctx, orig, blob)  新加的照片（编辑页选的、AI 导入的截图）自动裁成正方形（用户定的：在设备上找菜在哪，不用 AI）→ 带 orig、edit.auto 的 photo
+//   autoCropPhoto(ctx, orig, blob)  新加的照片（编辑页选的、AI 导入的截图）自动裁成 4:3（用户定的：在设备上找菜在哪，不用 AI；2026-12-11 以前是正方形）→ 带 orig、edit.auto 的 photo
 //   canvasKit  解码、画、编 JPEG（要浏览器的 canvas）；测试给假的（deps.kit），core 的几何、颜色在 Node 里另外测
 // iPhone 上：canvas 的大小、所有 canvas 加起来的内存都有上限——原图本来就不超过 1600 px，预览和贴的那一份都不超过约 120 万像素，
 // 关上时所有的 canvas 宽高设成 0、原图放掉（<img> 的 object URL / ImageBitmap）。用户的图只经过 canvas、Blob，不拼 HTML
@@ -25,8 +25,8 @@ import { plainPhoto, editedPhoto } from '../core/store.js';
 import { fitSize } from '../core/photo.js';
 import {
   frameOf, aspectRatio, clampCrop, panCrop, zoomCrop, resizeCrop, aspectCrop, rotateLeft, defaultEdit, normalizeEdit, isIdentity, sameEdit, finishEdit,
-  outputSize, editMatrix, editParams, neutralParams, adjustPixels, autoSquare, minCrop, fitFrame, stageView, toFrame, baseMatrix,
-  ASPECTS, FILTERS, ADJUSTMENTS, STRAIGHTEN_MAX, ADJUST_MAX, SALIENCY_SIZE,
+  outputSize, editMatrix, editParams, neutralParams, adjustPixels, autoCrop, nearAspect, minCrop, fitFrame, stageView, toFrame, baseMatrix,
+  ASPECTS, FILTERS, ADJUSTMENTS, STRAIGHTEN_MAX, ADJUST_MAX, SALIENCY_SIZE, AUTO_RATIO, AUTO_ASPECT,
 } from '../core/photoEdit.js';
 import { decodeImage, shrinkCanvas, canvasJpeg, PhotoError } from './photo.js';
 
@@ -63,7 +63,7 @@ export const canvasKit = {
   /** @param {Blob} blob @returns {Promise<Opened>} */
   open: (blob) => decodeImage(blob),
   /**
-   * 转好 rotate 度以后、长边 max 的像素（「一键裁成正方形」用）：先一步步缩小（一次缩太多 Safari 有锯齿），再转
+   * 转好 rotate 度以后、长边 max 的像素（「一键裁成 4:3」、新照片自动裁用）：先一步步缩小（一次缩太多 Safari 有锯齿），再转
    * @param {Opened} img @param {number} max @param {number} rotate @returns {{ data: Uint8ClampedArray, w: number, h: number }}
    */
   pixels(img, max, rotate) {
@@ -179,16 +179,19 @@ export const canvasKit = {
 };
 
 /**
- * 新加的照片自动裁成正方形（第 22 步，用户定的：选好就裁、在设备上找菜在哪）。orig 是已经存进本机的原图记录（压好的，长边不超过 1600），blob 是它的内容。
- * → 带 orig、edit（auto: true）的新 photo（做出来的正方形也存进本机）；本来就是正方形的 → null（照原图用）；处理不了的抛出来（编辑页照原图用，什么也不说：原图本身是好的）
+ * 新加的照片自动裁成 4:3（第 22 步，用户定的：选好就裁、在设备上找菜在哪；2026-12-11 起是横的 4:3，卡片、日历上的图都一样，以前裁成正方形的照旧）。
+ * orig 是已经存进本机的原图记录（压好的，长边不超过 1600），blob 是它的内容。
+ * → 带 orig、edit（aspect 4:3、auto: true）的新 photo（做出来的那张也存进本机）；本来就差不多是 4:3 的（手机横着拍的）→ null（照原图用）；
+ * 处理不了的抛出来（编辑页照原图用，什么也不说：原图本身是好的）
  * @param {any} ctx @param {Photo} orig @param {Blob} blob @param {typeof canvasKit} [kit] @returns {Promise<Photo | null>}
  */
-export async function autoSquarePhoto(ctx, orig, blob, kit = canvasKit) {
-  if (!orig.w || !orig.h || orig.w === orig.h) return null;
+export async function autoCropPhoto(ctx, orig, blob, kit = canvasKit) {
+  if (!orig.w || !orig.h || nearAspect(orig.w, orig.h, AUTO_RATIO)) return null;
   const img = await kit.open(blob);
   try {
-    const crop = autoSquare(kit.pixels(img, SALIENCY_SIZE, 0), { w: img.w, h: img.h });
-    const edit = normalizeEdit({ crop, aspect: 'square', auto: true }, img.w, img.h);
+    if (nearAspect(img.w, img.h, AUTO_RATIO)) return null;
+    const crop = autoCrop(kit.pixels(img, SALIENCY_SIZE, 0), { w: img.w, h: img.h }, AUTO_RATIO);
+    const edit = normalizeEdit({ crop, aspect: AUTO_ASPECT, auto: true }, img.w, img.h);
     const out = await kit.bake(img, edit);
     return editedPhoto(await ctx.photos.put(out.blob), out, orig, img, edit);
   } finally {
@@ -242,7 +245,7 @@ export function photoEditor(ctx, { photo, onDone, onClose = () => {}, deps = {} 
   let st = null;
   /** @type {PhotoEdit | null} */
   let start = null;
-  /** @type {Rect | null} 「一键裁成正方形」（或者自动裁的）那个框：完成时还是它、别的都没动 → 记 auto（core 的 finishEdit） */
+  /** @type {Rect | null} 「一键裁成 4:3」（或者自动裁的，以前的正方形也是）那个框：完成时还是它、别的都没动 → 记 auto（core 的 finishEdit） */
   let autoRect = null;
   /** @type {Rect | null} 开始拉直前的裁剪框：拉直时从它夹，拉回去框又变回原来那么大 */
   let tiltFrom = null;
@@ -271,7 +274,7 @@ export function photoEditor(ctx, { photo, onDone, onClose = () => {}, deps = {} 
   const noteText = h('span.pe-note-text');
   const retryBtn = h('button.btn.small.pe-retry', { type: 'button', hidden: true, dataset: { fid: 'pe-retry' }, onclick: () => load() }, t('pe.retry'));
   const note = h('div.pe-note', { role: 'status', hidden: true }, noteText, retryBtn);
-  // 读屏：键盘挪了、换了比例、一键正方形、转了以后念一下框现在多大（停一会儿再念，连着按只念最后一次）
+  // 读屏：键盘挪了、换了比例、一键裁剪、转了以后念一下框现在多大（停一会儿再念，连着按只念最后一次）
   const live = h('p.sr-only', { role: 'status', 'aria-live': 'polite' });
   const stage = h('div.pe-stage', null, canvas, frame, note, h('p.sr-only', { id: helpId }, t('pe.frameHelp')), live);
   const sizeEl = h('span.pe-size');
@@ -304,9 +307,9 @@ export function photoEditor(ctx, { photo, onDone, onClose = () => {}, deps = {} 
     return { row: h('div.pe-slider', null, h('label.pe-label', { for: inputId }, h('span.pe-label-name', null, label), val), input, reset), paint, input };
   }
 
-  // 裁剪：比例、一键正方形、转 90°、重设、拉直
+  // 裁剪：比例、一键裁成 4:3、转 90°、重设、拉直
   const aspectBtns = ASPECTS.map(k => h('button.chip.pe-aspect', { type: 'button', 'aria-pressed': 'false', dataset: { fid: 'pe-aspect-' + k, k }, onclick: () => setAspect(k) }, t('pe.aspect.' + k)));
-  const autoBtn = h('button.btn.small.pe-auto', { type: 'button', dataset: { fid: 'pe-auto' }, onclick: () => oneTapSquare() }, t('pe.autoSquare'));
+  const autoBtn = h('button.btn.small.pe-auto', { type: 'button', dataset: { fid: 'pe-auto' }, onclick: () => oneTapCrop() }, t('pe.autoCrop'));
   const rotateBtn = h('button.btn.small.pe-rotate', { type: 'button', 'aria-label': t('pe.rotateLabel'), dataset: { fid: 'pe-rotate' }, onclick: () => rotate() }, icon('rotate'), h('span', null, t('pe.rotate')));
   const resetBtn = h('button.btn.small.pe-reset', { type: 'button', 'aria-label': t('pe.resetCrop'), dataset: { fid: 'pe-reset' }, onclick: () => resetGeometry() }, t('pe.reset'));
   tools.push(...aspectBtns, autoBtn, rotateBtn, resetBtn);
@@ -494,7 +497,7 @@ export function photoEditor(ctx, { photo, onDone, onClose = () => {}, deps = {} 
     if (what === 'all') layout(); else { place(); paintSoon(); }
     paintAll();
   }
-  /** 比例、一键正方形、转了以后：框回到中间、能多大就多大 */
+  /** 比例、一键裁剪、转了以后：框回到中间、能多大就多大 */
   function refit() { stopAnim(); R = fitR(); changed('crop'); }
   /** @type {any} */
   let liveTimer = 0;
@@ -519,14 +522,14 @@ export function photoEditor(ctx, { photo, onDone, onClose = () => {}, deps = {} 
     showPressed();
     announce();
   }
-  /** 「一键裁成正方形」：转好的画框里找菜在哪（拉直的角度很小，找的时候不算它），再夹进拉直以后的图里 */
-  function oneTapSquare() {
+  /** 「一键裁成 4:3」：转好的画框里找菜在哪（拉直的角度很小，找的时候不算它），再夹进拉直以后的图里。转成竖的画框也是横的 4:3（和新照片自动裁的一样） */
+  function oneTapCrop() {
     if (!st || !img || busy) return;
     const fr = F();
     let rect;
-    try { rect = autoSquare(kit.pixels(img, SALIENCY_SIZE, st.rotate), fr); }
-    catch (e) { rect = aspectCrop(st.crop, 1, fr, 0); }   // 读不出像素（内存不够）：放在中间的最大的正方形
-    st.aspect = 'square';
+    try { rect = autoCrop(kit.pixels(img, SALIENCY_SIZE, st.rotate), fr, AUTO_RATIO); }
+    catch (e) { rect = aspectCrop(st.crop, AUTO_RATIO, fr, 0); }   // 读不出像素（内存不够）：4:3 最大的框，中心照现在的框
+    st.aspect = AUTO_ASPECT;
     st.crop = clampCrop(rect, fr, st.straighten);
     autoRect = { ...st.crop };
     refit();
