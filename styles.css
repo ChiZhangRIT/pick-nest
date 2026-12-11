@@ -684,7 +684,8 @@ select.f-in { width: 100%; }
 .rcp-row { min-height: 62px; }
 .rcp-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 0; padding: 0; list-style: none; }
 .rcp-tag { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.rcp-row .rcp-tags { flex-wrap: nowrap; overflow: hidden; }
+/* 卡片上的标签也折行（一行放不下的以前看不到：2026-12-11 用户要的）；一个特别长的标签还是在 12em 处省略，点进食谱页看全 */
+.rcp-row .rcp-tags { row-gap: 4px; }
 .rcp-page-tags { margin: 10px 4px 0; }
 /* 食谱页上写全：卡片、筛选里省略了的长标签，在这里要能看全（不然只有编辑页里看得到） */
 .rcp-page-tags .rcp-tag { font-size: 13px; padding: 2px 9px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

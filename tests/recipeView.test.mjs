@@ -1298,11 +1298,13 @@ test('粘贴食材：这道菜里已经有的、这次贴的上面已经有的�
   } finally { env.done(); }
 });
 
-test('样式：筛选的标签折行（不横着滑），来源的链接折行、不省略', async () => {
+test('样式：筛选的标签、卡片上的标签折行（不横着滑、不藏起来），来源的链接折行、不省略', async () => {
   const fs = await import('node:fs');
   const css = fs.readFileSync(new URL('../styles.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   const rule = (sel) => { const m = new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`).exec(css); assert.ok(m, sel); return m[1]; };
   assert.match(rule('.rcp-fchips'), /flex-wrap: wrap/);
+  assert.doesNotMatch(rule('.rcp-row .rcp-tags'), /nowrap|overflow: hidden/, '卡片上的标签也折行');
+  assert.match(rule('.rcp-tags'), /flex-wrap: wrap/);
   assert.doesNotMatch(rule('.rcp-frow'), /overflow-x/);
   assert.match(rule('.rcp-source span'), /overflow-wrap: anywhere/);
   assert.doesNotMatch(rule('.rcp-source span'), /nowrap|ellipsis/);
