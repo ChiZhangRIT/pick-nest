@@ -1475,34 +1475,39 @@ div.ai-video-poster { display: grid; place-items: center; color: var(--muted); }
 .ai-from p { margin: 2px 0 0; }
 .ai-from .ai-from-note { color: var(--warn); }
 .ai-from[hidden] { display: none; }
-/* 设置 → 分享到 PickNest（views/share.js）：说明、仓库、检查收件匣、三步、要复制的几段字 */
+/* 设置 → 分享到 PickNest（views/share.js）：说明、三步加入捷径、试一下（检查收件匣）、安全 */
 .shr .shr-lead { margin-top: 16px; }
 .shr .shr-lead + .shr-lead { margin-top: 8px; }
-.shr-repo { margin: 12px 4px 0; color: var(--ink-2); overflow-wrap: anywhere; }
 .shr-nosync { margin-top: 14px; }
 .shr-nosync p { margin: 0 0 10px; line-height: 1.6; }
 .shr-sec { margin-top: 20px; }
 .shr-sec > .group-h { margin-top: 0; }
+/* 三步：一步一行，左边一个圆的数字，按钮铺满右边（比一般的按钮高一点：这一页就是来点它们的） */
+.shr-install { margin: 0; padding: 0; list-style: none; }
+.shr-step { display: flex; align-items: flex-start; gap: 12px; }
+.shr-step + .shr-step { margin-top: 14px; padding-top: 14px; border-top: .5px solid var(--line); }
+.shr-num { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-top: 11px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent-text); font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.shr-step-body { flex: 1; min-width: 0; }
+.shr-step-body > p { margin: 8px 0 0; line-height: 1.55; }
+.shr-step-body > .shr-step-text:first-child { margin-top: 13px; }
+.shr-step-text { font-size: 15px; }
+/* 捷径问的那一句：照原样引用，像一段引文（看到的就是这几个字） */
+.shr-step-body > .shr-quote { margin-top: 6px; padding: 8px 12px; border-left: 3px solid var(--accent-line); border-radius: 4px 10px 10px 4px; background: var(--fill); color: var(--ink); font-size: 15px; font-weight: 600; }
+.shr-big { min-height: 50px; font-size: 17px; font-weight: 600; }
+.shr-big .ic { width: 20px; height: 20px; }
+/* 设置码里有令牌：琥珀色的字，和「令牌快到期」一样是要留心的 */
+.shr-warn { color: var(--warn); }
+.shr-fallback { display: inline-flex; align-items: center; min-height: 44px; margin-top: 2px; padding: 4px 2px; color: var(--accent-text); font-size: 14px; font-weight: 550; }
+.shr-renew { margin: 14px 0 0; padding-top: 12px; border-top: .5px solid var(--line); color: var(--ink-2); line-height: 1.55; }
+.shr-test { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.6; }
 .shr-check-card > * + * { margin-top: 10px; }
 .shr-check-out:empty { display: none; }
 .shr-check-out > * + * { margin-top: 6px; }
 .shr-shares { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
 .shr-open { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 2px; font-size: 14px; }
-/* inbox/ 里认不出名字的文件：说可能是哪儿写错了（琥珀色的底：要去改捷径） */
+/* inbox/ 里认不出名字的文件：多半是旧的捷径写的（琥珀色的底：要去换掉它） */
 .shr-stray { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--ink-2); line-height: 1.55; }
 .shr-stray > .small { margin: 0; color: var(--warn); font-weight: 600; }
-.shr-steps p { margin: 0; }
 .shr-sub { margin: 6px 0 0; padding-left: 1.1em; }
 .shr-sub li + li { margin-top: 6px; }
-.shr-why { margin: 0 0 10px; color: var(--ink-2); line-height: 1.6; }
-.shr-note { margin: 0 0 6px; line-height: 1.5; }
-/* 要复制的一段：上面一行说是什么，下面等宽字 + 「复制」；网址长，折开（不横着滚） */
-.shr-copy { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--fill); }
-.shr-copy-label { display: block; color: var(--muted); font-size: 12.5px; }
-.shr-copy-line { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
-.shr-copy-val { flex: 1; min-width: 0; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
-.shr-ph { color: var(--muted); font-family: var(--sans); font-size: 12.5px; }
-/* 「Bearer 」后面那个是捷径里的变量：照快捷指令里变量的样子画成一个小块 */
-.shr-var { display: inline-block; padding: 0 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font-family: var(--sans); font-size: 12.5px; font-weight: 600; }
-.shr-copy-btn { flex: none; gap: 4px; }
-.shr-copy-btn .ic { width: 15px; height: 15px; }

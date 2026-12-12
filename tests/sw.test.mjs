@@ -242,6 +242,17 @@ swTest('sw 离线或服务器失败：已有完整版本仍立即可用；缺少
   assert.equal((await sw.fire('fetch', req('src/app.js')).responded).type, 'error');
 });
 
+swTest('sw 打开捷径文件（设置 → 分享到 PickNest 的「改用下载」）：navigate 也交给网络，不答成 index.html；别的 navigate 照旧是 index.html', async () => {
+  const sw = loadSw({ caches: { [CACHE]: activeFiles({ 'index.html': response('pinned index') }) } });
+  const file = 'shortcut/' + encodeURI('存到 PickNest.shortcut');
+  for (const p of [file, file + '?v=2', 'shortcut/x.SHORTCUT']) assert.equal(sw.fire('fetch', req(p, { mode: 'navigate' })).responded, null, p);
+  assert.equal(sw.fire('fetch', req(file)).responded, null, '不是 navigate 的也不碰（不在 CORE 里）');
+  for (const p of ['./', '#/settings/share', 'shortcut/', 'shortcut.html', 'x.shortcut/']) {
+    assert.equal(await (await sw.fire('fetch', req(p, { mode: 'navigate' })).responded).text(), 'pinned index', p);
+  }
+  assert.ok(!CORE.some(f => /\.shortcut$/i.test(f)), '捷径文件不是 App 的程序文件：不预先缓存');
+});
+
 swTest('sw 不碰 GitHub、其它 App 路径、非 GET 或未列入清单的资源', () => {
   const sw = loadSw();
   for (const props of [req('https://api.github.com/repos/test/data'), req('/babble/src/app.js'), req('src/app.js', { method: 'POST' }), req('not-an-app-file.txt'), req('tests/store.test.mjs')]) assert.equal(sw.fire('fetch', props).responded, null);

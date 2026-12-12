@@ -1,4 +1,5 @@
-// 收件匣（第 23 步：iOS 捷径把分享的链接、文字、截图写进同步仓库的 inbox/）：认文件、分组、新的在前、太大的不下载、认不出的不碰；
+// 收件匣（第 23 步：iOS 捷径把分享的链接、文字、截图写进同步仓库的 inbox/）：认文件（现成的捷径的 ISO 8601 id、以前手动做的 yyyyMMdd-HHmmss id）、
+// 分组、新的在前、太大的不下载、认不出的不碰；现成的捷径的设置码和网址；
 // 整理文字（去掉 BOM、控制字符、只有文件名的行、重复的链接行）；挑链接照第 17 步的规矩（分享出来的那一句 → 链接）；交给 AI 导入的输入（字、图的上限）；
 // 本机记着要删的（inboxGone）；core/sync.js 的 inboxList / inboxBytes / inboxDelete 和 core/inbox.js 的 createInbox（缓存、ETag、限次、删除的提示条、
 // 404 / 409 / 请求太多 / 断网）。只用编出来的数据和假的 GitHub（不联网，令牌是编的 github_pat_test）
@@ -10,6 +11,7 @@ import { blankState, ensureSeeds } from '../src/core/store.js';
 import { AI_MAX_TEXT, AI_MAX_IMAGES, checkInput, linkMode } from '../src/core/aiImport.js';
 import {
   sharesFrom, inboxFrom, shareTime, shareFresh, isShareId, cleanShareText, photoNamesIn, importInput, hostOf, goneIds, gonePatch, createInbox,
+  shortcutConfig, shortcutFileUrl, shortcutInstallUrl, SHORTCUT_FILE, SHORTCUT_NAME, APP_HOME,
   INBOX_TEXT_MAX_BYTES, INBOX_IMAGE_MAX_BYTES, INBOX_AUTO_MS, INBOX_GONE_MAX, INBOX_SETTLE_MS, INBOX_PATH_RE,
 } from '../src/core/inbox.js';
 import { jpegSize, PHOTO_MAX_PIXELS } from '../src/core/photo.js';
@@ -22,7 +24,37 @@ const goneOf = (...list) => ({ inboxGone: { repo: 'me/data', ids: list } });
 const XHS = '家常红烧肉，肥而不腻 😋 http://xhslink.com/a/AbCdEf，复制本条信息，打开【小红书】App查看精彩内容！';
 const entry = (name, size = 10, sha = 's-' + name) => ({ type: 'file', name, path: 'inbox/' + name, sha, size });
 
-test('分享的 id：时刻 + 随机数；时刻按手机本机时间，年份、日期不对的当不知道（照 id 排先后）', () => {
+test('现成的捷径的 id：ISO 8601 去掉「:」、「+」换成 p，再 - 随机数；时刻是绝对的（带着时区：p / Z / -；没有时区 = 本机时间），小数秒、没有秒的也认', () => {
+  const at = Date.UTC(2026, 11, 11, 1, 30, 5);
+  for (const id of ['2026-12-11T093005p0800-482', '2026-12-11T013005Z-482', '2026-12-10T203005-0500-482', '2026-12-11T070005p0530-1']) {
+    assert.equal(isShareId(id), true, id);
+  }
+  assert.equal(shareTime('2026-12-11T093005p0800-482'), at, 'UTC+8 的 9:30 是 UTC 的 1:30');
+  assert.equal(shareTime('2026-12-11T013005Z-482'), at, 'Z 就是 UTC');
+  assert.equal(shareTime('2026-12-10T203005-0500-482'), at, '负的时区：UTC−5 的前一天 20:30');
+  assert.equal(shareTime('2026-12-11T093005-0500-482'), Date.UTC(2026, 11, 11, 14, 30, 5));
+  assert.equal(shareTime('2026-12-11T070005p0530-1'), at, '半小时的时区（印度）');
+  assert.equal(shareTime('2026-12-11T093005.123p0800-482'), at + 123, '带小数秒');
+  assert.equal(shareTime('2026-12-11T093005.5p0800-482'), at + 500);
+  assert.equal(shareTime('2026-12-11T093005.123456Z-9'), Date.UTC(2026, 11, 11, 9, 30, 5, 123), '多的位数不要');
+  assert.equal(shareTime('2026-12-11T0930p0800-482'), Date.UTC(2026, 11, 11, 1, 30), '没有秒');
+  assert.equal(shareTime('2026-12-11T093005-482'), new Date(2026, 11, 11, 9, 30, 5).getTime(), '没有时区：本机时间');
+  assert.equal(shareTime('2026-12-11T093005-4821'), new Date(2026, 11, 11, 9, 30, 5).getTime(), '随机数是四位数：后面没有「-<随机>」就不是时区');
+  assert.equal(shareTime('2026-12-11T093005-0500'), new Date(2026, 11, 11, 9, 30, 5).getTime(), '同上：0500 是随机数');
+  // 同一个时刻在不同时区分享的：排出来的先后照真的时刻
+  const order = sharesFrom([entry('2026-12-11T093005p0800-1.txt'), entry('2026-12-10T210000-0500-2.txt'), entry('2026-12-11T010000Z-3.txt')]).map(s => s.id);
+  assert.deepEqual(order, ['2026-12-10T210000-0500-2', '2026-12-11T093005p0800-1', '2026-12-11T010000Z-3'], '前一天 21:00 −05:00 是 02:00Z：最新的（照字排是最旧的）');
+  for (const bad of ['2026-12-11T093005p0800', '2026-12-11 093005p0800-1', '2026-12-11T09:30:05+08:00-1', '2026-12-11T093005+0800-1', '2026-12-11t093005p0800-1',
+    '2026-12-11T093005P0800-1', '2026-12-11T093005z-1', '2026-12-11T093005p08-1', '2026-12-11T093005.p0800-1', '2026-12-11T93005p0800-1', '2026-12-11T093005p0800-1-',
+    '2026-12-11T093005p0800--1', '2026-12-11T093005p0800-48 2', '2026-12-11T093005p0800-../x', '2026-1-11T093005Z-1', '']) assert.equal(isShareId(bad), false, bad);
+  // 格式对、时刻不对的：当不知道（排在最后、写「时间不明」）
+  for (const odd of ['2026-02-30T093005Z-1', '2026-12-11T253005Z-1', '2026-12-11T096005Z-1', '2026-12-11T093075Z-1', '2026-12-11T093005p1500-1', '2026-12-11T093005-0075-1', '2201-12-11T093005Z-1']) {
+    assert.equal(isShareId(odd), true, odd);
+    assert.equal(shareTime(odd), null, odd);
+  }
+});
+
+test('以前手动做的捷径的 id：时刻 + 随机数；时刻按手机本机时间，年份、日期不对的当不知道（照 id 排先后）', () => {
   assert.equal(isShareId('20261211-093005-4821'), true);
   for (const bad of ['20261211-093005', '20261211-0930-4821', '20261211-093005-48 21', '2026121-093005-1', '20261211-093005-1-2', '../x', '']) assert.equal(isShareId(bad), false, bad);
   assert.equal(shareTime('20261211-093005-4821'), new Date(2026, 11, 11, 9, 30, 5).getTime());
@@ -66,6 +98,27 @@ test('列表 → 一则则分享：按 id 分组、新的在前；图按第几�
   assert.deepEqual([late.length, late[0].images.length, late[0].text.name], [1, 2, '20261211-093005-1.txt']);
 });
 
+test('现成的捷径的文件归成一则：id 里有「-」（负的时区、随机数前面）也只有一种拆法，图按 n（1 起）排；新旧两种 id 混着也行', () => {
+  const NEG = '2026-12-11T093005-0500-482', POS = '2026-12-11T093005.123p0800-77', LOCAL = '2026-12-11T0930-9', OLD = '20261211-080000-482';
+  const list = [
+    entry(NEG + '.txt'), entry(NEG + '-2.jpg'), entry(NEG + '-1.jpg'), entry(NEG + '-10.JPG'),
+    entry(POS + '-1.jpeg'), entry(POS + '.txt'),
+    entry(LOCAL + '-1.jpg'), entry(LOCAL + '-2.jpg'),
+    entry(OLD + '.txt'), entry(OLD + '-1.jpg'),
+    entry('2026-12-11T093005-0500-482-1.png'), entry('2026-12-11T093005-0500-482-x.jpg'), entry('2026-12-11T093005p0800-1-1-1.jpg'), entry('2026-12-11t093005p0800-1.txt'),
+  ];
+  const { shares, stray } = inboxFrom(list);
+  assert.deepEqual(shares.map(s => s.id), [NEG, LOCAL, POS, OLD].sort((a, b) => shareTime(b) - shareTime(a)), '按真的时刻排');
+  const by = Object.fromEntries(shares.map(s => [s.id, s]));
+  assert.deepEqual(by[NEG].images.map(f => f.n), [1, 2, 10], '-0500 是时区、482 是随机数、最后的是第几张：不会拆成「-0500 是随机数」');
+  assert.deepEqual([by[NEG].text.name, by[NEG].files.length], [NEG + '.txt', 4]);
+  assert.deepEqual([by[POS].text.name, by[POS].images.map(f => f.name)], [POS + '.txt', [POS + '-1.jpeg']]);
+  assert.deepEqual([by[LOCAL].text, by[LOCAL].images.length], [null, 2], '只分享了图：没有 .txt 也是一则');
+  assert.deepEqual([by[OLD].text.name, by[OLD].images.length], [OLD + '.txt', 1], '旧的照样认');
+  assert.deepEqual(stray, ['2026-12-11T093005-0500-482-1.png', '2026-12-11T093005-0500-482-x.jpg', '2026-12-11T093005p0800-1-1-1.jpg', '2026-12-11t093005p0800-1.txt']);
+  for (const s of shares) for (const f of s.files) assert.ok(INBOX_PATH_RE.test(f.path), '归进来的都下载得了、删得了：' + f.path);
+});
+
 test('整理分享来的字：只去掉不是字的（BOM、控制字符、只有图片文件名的行、前面已经有的链接单独一行），别的照原样', () => {
   assert.equal(cleanShareText('﻿' + XHS + '\r\nhttp://xhslink.com/a/AbCdEf\r\n'), XHS, '小红书：一段字 + 又单独一个链接');
   assert.equal(cleanShareText('IMG_1234.HEIC\n红烧肉\nScreenshot_2026.png'), '红烧肉');
@@ -90,8 +143,13 @@ test('JPEG 的宽高从 SOF 段读（不解码）；不是 JPEG、没有 SOF 的
   assert.equal(jpegSize(jpeg('没有 SOF')), null);
   assert.equal(jpegSize(enc('不是 JPEG')), null);
   assert.equal(jpegSize(new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2])), null, '图像数据开始了还没有 SOF');
-  for (const ok of ['inbox/20261211-093005-482.txt', 'inbox/20261211-093005-482-1.jpg', 'inbox/20261211-093005-482-12.JPEG']) assert.ok(INBOX_PATH_RE.test(ok), ok);
-  for (const bad of ['inbox/.', 'inbox/..', 'inbox/../picknest.json', 'inbox/.hidden', 'inbox/README.md', 'picknest.json', 'inbox/20261211-093005-482.png', 'inbox/a/b.txt']) assert.equal(INBOX_PATH_RE.test(bad), false, bad);
+  for (const ok of ['inbox/20261211-093005-482.txt', 'inbox/20261211-093005-482-1.jpg', 'inbox/20261211-093005-482-12.JPEG',
+    'inbox/2026-12-11T093005p0800-482.txt', 'inbox/2026-12-11T013005Z-482-1.jpg', 'inbox/2026-12-11T093005-0500-482-3.jpeg', 'inbox/2026-12-11T093005.123p0800-482.txt',
+    'inbox/2026-12-11T0930p0800-482-1.jpg', 'inbox/2026-12-11T093005-482.txt']) assert.ok(INBOX_PATH_RE.test(ok), ok);
+  for (const bad of ['inbox/.', 'inbox/..', 'inbox/../picknest.json', 'inbox/.hidden', 'inbox/README.md', 'picknest.json', 'inbox/20261211-093005-482.png', 'inbox/a/b.txt',
+    'inbox/./2026-12-11T093005p0800-482.txt', 'inbox/2026-12-11T093005p0800-482.txt/..', 'inbox/2026-12-11T093005p0800-482/../../picknest.json', 'inbox//2026-12-11T093005Z-1.txt',
+    'inbox/2026-12-11T093005+0800-482.txt', 'inbox/2026-12-11T09:30:05Z-482.txt', 'inbox/2026-12-11T093005Z-482.txt.jpg', 'inbox/2026-12-11T093005Z-482-1.jpg.txt',
+    'inbox/2026-12-11T093005Z-482%2F..%2Fx.txt', 'inbox/2026-12-11T093005Z-482\n.txt', 'images/2026-12-11T093005Z-482.txt', ' inbox/2026-12-11T093005Z-482.txt']) assert.equal(INBOX_PATH_RE.test(bad), false, bad);
 });
 
 test('交给 AI 导入的输入：只有链接 → 链接框；分享出来的那一句 → 字照放、链接放进链接框（只读那个网页）；贴了一段 → 只放字；字、图的上限', () => {
@@ -146,7 +204,7 @@ test('sync 的收件匣：没有文件夹是空的（404，不算出错）；列
   assert.deepEqual(await env.sync.inboxList(), []);
   env.gh.share('20261211-093005-4821', { text: XHS, images: [jpeg('a')] });
   const first = await env.sync.inboxList();
-  assert.deepEqual(first.map(e => e.name), ['20261211-093005-4821-2.jpg', '20261211-093005-4821.txt']);
+  assert.deepEqual(first.map(e => e.name), ['20261211-093005-4821-1.jpg', '20261211-093005-4821.txt']);
   assert.deepEqual(Object.keys(first[0]).sort(), ['name', 'path', 'sha', 'size', 'type'], '只留要用的字段');
   await env.sync.inboxList();
   assert.equal(env.gh.n304, 1, '没变：304（不算进请求次数）');
@@ -157,8 +215,8 @@ test('sync 的收件匣：没有文件夹是空的（404，不算出错）；列
   for (const path of ['picknest.json', 'inbox/../picknest.json', 'inbox/.', 'inbox/README.md']) {
     await assert.rejects(env.sync.inboxBytes({ ...first[1], path }, { max: 1e6 }), e => e.code === 'inboxBad', '只取 inbox/ 下面分享的文件：' + path);
   }
-  env.gh.putFile('inbox/20261211-093005-4821-3.jpg', enc('不是 JPEG'));
-  const png = (await env.sync.inboxList()).find(e => e.name.endsWith('-3.jpg'));
+  env.gh.putFile('inbox/20261211-093005-4821-2.jpg', enc('不是 JPEG'));
+  const png = (await env.sync.inboxList()).find(e => e.name.endsWith('-2.jpg'));
   await assert.rejects(env.sync.inboxBytes(png, { max: 1e6, jpeg: true }), e => e.code === 'inboxBad', '不是 JPEG 的不交给页面');
   env.gh.files.delete('inbox/20261211-093005-4821.txt');
   await assert.rejects(env.sync.inboxBytes(first[1], { max: 1e6 }), e => e.code === 'inboxGone', '列了以后被删了');
@@ -178,12 +236,12 @@ test('sync 删一则：带 sha 一个一个删；已经没了（404）算删好�
   env.gh.putFile('inbox/README.md', enc('自己放的'));
   const [share] = sharesFrom(await env.sync.inboxList());
   // 第一张在删之前被别的设备删了；第二张那一下撞上别的提交（409）
-  env.gh.files.delete('inbox/20261211-093005-4821-2.jpg');
-  env.gh.faults.push({ method: 'DELETE', path: '-3.jpg', status: 409 });
+  env.gh.files.delete('inbox/20261211-093005-4821-1.jpg');
+  env.gh.faults.push({ method: 'DELETE', path: '-2.jpg', status: 409 });
   env.gh.log.length = 0;
   await env.sync.inboxDelete(share.files, share.id);
   assert.deepEqual(env.gh.inbox(), ['inbox/README.md'], '认不出的文件不碰');
-  assert.deepEqual(env.gh.log.filter(l => l.includes('-3.jpg')), ['DELETE /repos/me/data/contents/inbox/20261211-093005-4821-3.jpg', 'GET /repos/me/data/contents/inbox/20261211-093005-4821-3.jpg', 'DELETE /repos/me/data/contents/inbox/20261211-093005-4821-3.jpg']);
+  assert.deepEqual(env.gh.log.filter(l => l.includes('-2.jpg')), ['DELETE /repos/me/data/contents/inbox/20261211-093005-4821-2.jpg', 'GET /repos/me/data/contents/inbox/20261211-093005-4821-2.jpg', 'DELETE /repos/me/data/contents/inbox/20261211-093005-4821-2.jpg']);
   const del = env.gh.opts.find(x => x.method === 'DELETE');
   assert.match(JSON.parse(del.body).message, /20261211-093005-4821.*测试 iPhone/);
   assert.equal(env.sleeps.length, 1, '409 以后等一下再删');
@@ -211,7 +269,7 @@ test('createInbox：列、取（同一个文件只下载一次）、不列本机
   const blob = await env.inbox.image(s1.images[0]);
   assert.equal(blob.type, 'image/jpeg');
   await env.inbox.image(s1.images[0]);
-  assert.deepEqual(env.gh.log, ['GET /repos/me/data/contents/inbox/20261211-093005-4821.txt', 'GET /repos/me/data/contents/inbox/20261211-093005-4821-2.jpg'], '各下载一次');
+  assert.deepEqual(env.gh.log, ['GET /repos/me/data/contents/inbox/20261211-093005-4821.txt', 'GET /repos/me/data/contents/inbox/20261211-093005-4821-1.jpg'], '各下载一次');
   assert.equal(await env.inbox.text({ id: 'x', text: null }), '', '没有文字');
 
   // 自动列（一轮同步以后、「食谱」页开着）：20 秒内列过的不列；点开收件匣（force）照列
@@ -356,7 +414,7 @@ test('createInbox：像素太多的图（捷径漏了缩小那一步）不交出
   env.inbox.drop(s.id, { delay: 60000 });
   env.inbox.undrop(s.id);
   await env.inbox.image(s.images[0]);
-  assert.deepEqual(env.gh.log, ['GET /repos/me/data/contents/inbox/20261211-093005-1-2.jpg']);
+  assert.deepEqual(env.gh.log, ['GET /repos/me/data/contents/inbox/20261211-093005-1-1.jpg']);
 });
 
 test('createInbox：还在传的（刚分享的）传完以后自己再列一次，后到的图并进同一则', async () => {
@@ -425,4 +483,38 @@ test('sync：收件匣的删除排在同步的队列里，不和一轮同步同�
   await Promise.all(['inbox/20261212-080000-2.txt', 'picknest.json'].map(path => env.gh.fetch('https://api.github.com/repos/me/data/contents/' + path,
     { method: 'PUT', headers: { Authorization: 'Bearer github_pat_test', 'X-GitHub-Api-Version': '2022-11-28' }, body: JSON.stringify({ content: 'eA==', sha: env.gh.files.get(path).sha }) })));
   assert.equal(env.gh.n409, 1);
+});
+
+test('sync 的收件匣：现成的捷径的文件（负的时区、小数秒）照样列、取、删，地址里的路径一段一段编码过（这些名字编了也一样）', async () => {
+  const env = setup();
+  const ID = '2026-12-11T093005.123-0500-482';
+  env.gh.share(ID, { text: XHS, images: [jpeg('a'), jpeg('b')] });
+  const [share] = sharesFrom(await env.sync.inboxList());
+  assert.deepEqual([share.id, share.images.map(f => f.n), share.at], [ID, [1, 2], Date.UTC(2026, 11, 11, 14, 30, 5, 123)]);
+  env.gh.log.length = 0;
+  assert.equal(new TextDecoder().decode(await env.sync.inboxBytes(share.text, { max: 1e6 })), XHS);
+  await env.sync.inboxBytes(share.images[1], { max: 1e6, jpeg: true });
+  await env.sync.inboxDelete(share.files, share.id);
+  assert.deepEqual(env.gh.log, [`GET /repos/me/data/contents/inbox/${ID}.txt`, `GET /repos/me/data/contents/inbox/${ID}-2.jpg`,
+    `DELETE /repos/me/data/contents/inbox/${ID}-1.jpg`, `DELETE /repos/me/data/contents/inbox/${ID}-2.jpg`, `DELETE /repos/me/data/contents/inbox/${ID}.txt`]);
+  assert.deepEqual(env.gh.inbox(), []);
+  assert.equal(encodeURIComponent(`${ID}-2.jpg`), `${ID}-2.jpg`, '名字里没有要编码的字（没有 +）');
+});
+
+test('现成的捷径：设置码正好是 {"app","repo","token"} 那一段 JSON；捷径文件的网址照 App 自己的网址算（中文、空格编码），「加入捷径」的链接网址和名字各编一次', () => {
+  assert.equal(shortcutConfig({ repo: 'someone/pick-nest-data', token: 'github_pat_test', sha: 'x', dirty: true, tokenExp: 1 }),
+    '{"app":"picknest","repo":"someone/pick-nest-data","token":"github_pat_test"}', '只有这三样，别的同步设置不带');
+  assert.equal(shortcutConfig({ repo: ' someone/pick-nest-data ', token: ' github_pat_test\n' }), '{"app":"picknest","repo":"someone/pick-nest-data","token":"github_pat_test"}');
+  for (const off of [null, undefined, {}, { repo: 'someone/pick-nest-data' }, { token: 'github_pat_test' }, { repo: '', token: '' }]) assert.equal(shortcutConfig(off), null);
+  assert.deepEqual([SHORTCUT_FILE, SHORTCUT_NAME], ['shortcut/存到 PickNest.shortcut', '存到 PickNest']);
+  const FILE = 'https://chizhangrit.github.io/pick-nest/shortcut/%E5%AD%98%E5%88%B0%20PickNest.shortcut';
+  assert.equal(shortcutFileUrl('https://chizhangrit.github.io/pick-nest/#/settings/share'), FILE);
+  assert.equal(shortcutFileUrl('https://chizhangrit.github.io/pick-nest/index.html?x=1#/settings/share'), FILE, '不带 query、hash');
+  assert.equal(shortcutFileUrl('https://someone.example/apps/picknest/#/settings/share'), 'https://someone.example/apps/picknest/shortcut/%E5%AD%98%E5%88%B0%20PickNest.shortcut', '换了地方部署也对');
+  for (const odd of ['file:///Users/x/pick-nest/index.html#/settings/share', '', null, 'not a url', 'blob:https://x/y']) assert.equal(shortcutFileUrl(odd), FILE, '算不出来：照部署的地址');
+  assert.equal(APP_HOME + encodeURI(SHORTCUT_FILE), FILE);
+  const link = shortcutInstallUrl(FILE);
+  assert.equal(link, 'shortcuts://import-shortcut?url=https%3A%2F%2Fchizhangrit.github.io%2Fpick-nest%2Fshortcut%2F%25E5%25AD%2598%25E5%2588%25B0%2520PickNest.shortcut&name=%E5%AD%98%E5%88%B0%20PickNest');
+  const q = new URL(link).searchParams;
+  assert.deepEqual([q.get('url'), q.get('name')], [FILE, '存到 PickNest'], '「快捷指令」App 解一次：正好是文件的网址和名字');
 });

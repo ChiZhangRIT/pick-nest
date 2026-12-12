@@ -7,7 +7,8 @@
 // 「删除」：马上不列，提示条上 10 秒能「撤销」，过了才真的删仓库里的文件（ctx.inbox.drop 的 delay；本机记着，关掉 App 下次照样删），不用先问
 // （和日历里删一道菜一样：能撤销的不弹确认框）。
 // 刚分享的（core/inbox.js 的 shareFresh：捷径可能还在传图）写着「还在传」，等一会儿（收件匣自己再列一次）才能导入。
-// 照片被捷径当成了文字（字里只有 IMG_1234.HEIC 这种文件名、又没有图）：卡片上说图没传上来，去看「分享到 PickNest」的第 6 步。
+// 照片被捷径当成了文字（字里只有 IMG_1234.HEIC 这种文件名、又没有图、也没有链接）：卡片上说图没传上来，多半是旧的、手动做的捷径，
+// 去「分享到 PickNest」重新加入现成的。现成的捷径分享里有链接时本来就不传图（只读那个网页），这时文件名不算没传上来。
 // 打开时马上列一次（ctx.inbox.refresh force）；离线、出错写在上面（照上次列到的显示，东西都留着）。收件匣变了（列好了、删了、撤销了）只换变了的卡片：
 // 图不重下、焦点不丢。
 import { h, icon } from './dom.js';
@@ -116,7 +117,7 @@ export function inboxSheet(ctx, { onImport }) {
     const whenEl = h('h3.inb-when', null, shareWhen(share, lang));
     const hostEl = h('span.inb-host', { hidden: true });
     const textEl = h('p.inb-text' + (hasText ? '' : '.muted'), null, hasText ? t('inbox.textLoading') : t('inbox.noText'));
-    // 照片被当成了文字（字里只有文件名、又没有图）：说图没传上来，去看第 6 步
+    // 照片被当成了文字（字里只有文件名、又没有图）：说图没传上来，去重新加入捷径
     const hintEl = h('div.inb-hint', { hidden: true }, h('p', null, t('inbox.photoAsText')),
       h('button.link-btn.inb-hint-go', { type: 'button', dataset: { fid: 'inb-fix-' + share.id }, onclick: () => goSetup() }, t('inbox.photoFix')));
     const shown = share.images.slice(0, AI_MAX_IMAGES);
@@ -144,7 +145,7 @@ export function inboxSheet(ctx, { onImport }) {
         const host = hostOf(cleanUrl(clean));
         hostEl.textContent = host;
         hostEl.hidden = !host;
-        hintEl.hidden = !(photoNamesIn(raw) && !share.images.length);
+        hintEl.hidden = !(photoNamesIn(raw) && !share.images.length && !host);
         label(c, share, clean);
       }, () => { if (!closed) { textEl.textContent = t('inbox.textErr'); textEl.classList.add('muted'); } });
     }

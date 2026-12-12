@@ -38,10 +38,10 @@ export function mockGitHub({ big = Infinity } = {}) {
     gh.putFile(DATA, enc(JSON.stringify({ app, v, device, savedAt: new Date().toISOString(), state: j.state })));
   };
   gh.writes = () => gh.log.filter(l => l.startsWith('PUT'));
-  /** 捷径写进来的一则分享：inbox/<id>.txt（有字的话）、inbox/<id>-<n>.jpg（images 是字节，n 从 2 起：第 1 样是字） */
+  /** 捷径写进来的一则分享：inbox/<id>.txt（有字的话）、inbox/<id>-<n>.jpg（images 是字节，n 从 1 起，照现成的捷径） */
   gh.share = (id, { text = null, images = [] } = {}) => {
     if (text != null) gh.putFile(`inbox/${id}.txt`, enc(text));
-    images.forEach((b, i) => gh.putFile(`inbox/${id}-${i + 2}.jpg`, b));
+    images.forEach((b, i) => gh.putFile(`inbox/${id}-${i + 1}.jpg`, b));
   };
   gh.inbox = () => [...gh.files.keys()].filter(k => k.startsWith('inbox/')).sort();
   gh.fetch = async (url, opt = {}) => {
@@ -72,7 +72,8 @@ export function mockGitHub({ big = Infinity } = {}) {
     if (path.startsWith('/repos/') && !path.startsWith('/repos/me/data/')) return res(404, { message: 'Not Found' });
     const cm = path.match(/^\/repos\/me\/data\/contents\/(.+)$/);
     if (!cm) return res(404, {});
-    const name = cm[1], file = gh.files.get(name);
+    // 和 GitHub 一样，路径一段一段解码（App 一段一段编码：core/sync.js 的 pathOf）
+    const name = cm[1].split('/').map(decodeURIComponent).join('/'), file = gh.files.get(name);
     if (method === 'GET') {
       // 文件夹：列出直接在它下面的文件（GitHub 的默认格式是数组）；ETag 跟着内容变
       const kids = file ? [] : [...gh.files.keys()].filter(k => k.startsWith(name + '/') && !k.slice(name.length + 1).includes('/')).sort();

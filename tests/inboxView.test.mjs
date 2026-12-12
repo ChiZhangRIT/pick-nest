@@ -3,13 +3,14 @@
 // 「食谱」页最上面「收件箱 · 2 条分享」（没有就不画，收件匣变了就地换）→ 收件匣的面板（新的在前、时间、字的开头、网站、缩略图、太大没读的）→
 // 「AI 导入」打开 AI 导入的面板，字、链接、图都填好了（来自收件箱的那一条），点「开始识别」才发请求 → 编辑页 → 「保存」才删那一则（App 关掉再打开、接着草稿保存也删）；
 // 「关闭」、编辑页「取消」它还在；「删除」马上不列、提示条上能撤销、过了才删仓库里的文件；离线写着出错、东西留着；
-// 设置 → 分享到 PickNest：写仓库、从来不写同步的令牌；复制按钮复制的是那几段字；「检查收件箱」列出现在有的
+// 设置 → 分享到 PickNest：三步加入现成的捷径（复制设置码 = 那一段 JSON，令牌只进剪贴板、不进页面；shortcuts:// 的导入链接；改用下载）；
+// 没开同步只说先开；「检查收件箱」列出现在有的；三种语言
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as recipesView from '../src/views/recipes.js';
 import * as editView from '../src/views/recipeEdit.js';
 import * as settings from '../src/views/settings.js';
-import { sharePage, inboxUrl, DATE_FORMAT } from '../src/views/share.js';
+import { sharePage } from '../src/views/share.js';
 import * as state from '../src/core/state.js';
 import { live } from '../src/core/store.js';
 import { aiPatch } from '../src/core/aiImport.js';
@@ -25,7 +26,8 @@ import { Element, all, find, installDom, fakeStorage } from './helpers/dom.mjs';
 const KEY = 'sk-test-' + 'Qa7Rb6Sc'.repeat(4);
 const TOKEN = 'github_pat_test';
 const XHS = '家常红烧肉，肥而不腻 😋 http://xhslink.com/a/AbCdEf，复制本条信息，打开【小红书】App查看精彩内容！';
-const NEW_ID = '20261211-093005-4821', OLD_ID = '20261210-200000-7';
+// 新的那则是现成的捷径写的（ISO 8601、负的时区），旧的那则是以前手动做的捷径写的：两种混着照样排、照样导入、照样删
+const NEW_ID = '2026-12-11T093005-0500-482', OLD_ID = '20261210-200000-7';
 const jpeg = (s) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...enc(s)]);
 const settle = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise(r => setTimeout(r, 0)); };
 const cls = (el, c) => (el.className || el.attrs.class || '').split(' ').includes(c);
@@ -49,9 +51,9 @@ function fakeOpenAI() {
 const fakeEncode = async (file) => ({ blob: new Blob(['JPEG:' + (await file.text()).slice(4)], { type: 'image/jpeg' }), w: 1200, h: 1600 });
 
 /** 假 ctx（照 app.js）：面板记下内容、不开真的 <dialog>；ctx.inbox 是真的 createInbox，接在假的 GitHub 上；ctx.on 是一个小事件总线 */
-function setup({ sync = true } = {}) {
+function setup({ sync = true, location = null } = {}) {
   const copied = [];
-  const dom = installDom({ navigator: { onLine: true, clipboard: { writeText: async (s) => { copied.push(s); } } } });
+  const dom = installDom({ navigator: { onLine: true, clipboard: { writeText: async (s) => { copied.push(s); } } }, ...(location ? { location } : {}) });
   setLang('zh-Hans');
   const storage = fakeStorage();
   state.load({ storage });
@@ -294,9 +296,9 @@ test('收件箱「删除」：马上不列、提示条上能撤销（撤销了�
     assert.equal(text(byCls(sh.el, 'inb-err')), '现在连不上 GitHub：收件箱先照上次看到的显示。');
     assert.equal(allCls(sh.el, 'inb-share').length, 1);
     // 「AI 导入」取不下来（图下载时断网）：缩略图写着没下载下来，写在那一张上，什么也不删、不开面板
-    const THIRD = '20261211-120000-3';
+    const THIRD = '2026-12-11T120000Z-3';
     env.gh.share(THIRD, { images: [jpeg('第三则')] });
-    env.gh.faults.push({ path: THIRD + '-2.jpg', throws: true, times: 2 });
+    env.gh.faults.push({ path: THIRD + '-1.jpg', throws: true, times: 2 });
     await env.inbox.refresh({ force: true }); await settle();
     const third = allCls(sh.el, 'inb-share')[0];
     assert.equal(text(byCls(third, 'inb-text')), '没有文字');
@@ -314,32 +316,56 @@ test('收件箱「删除」：马上不列、提示条上能撤销（撤销了�
   } finally { env.done(); }
 });
 
-test('设置 → 分享到 PickNest：写着仓库，同步的令牌哪儿都没有（字、属性、复制的）；复制按钮复制那几段字；检查收件箱；设置首页有这一行', async () => {
+const INSTALL = 'shortcuts://import-shortcut?url=https%3A%2F%2Fchizhangrit.github.io%2Fpick-nest%2Fshortcut%2F%25E5%25AD%2598%25E5%2588%25B0%2520PickNest.shortcut&name=%E5%AD%98%E5%88%B0%20PickNest';
+const FILE = 'https://chizhangrit.github.io/pick-nest/shortcut/%E5%AD%98%E5%88%B0%20PickNest.shortcut';
+/** 页面上所有的字、属性、dataset、输入框的值（查令牌有没有出现在 DOM 里） */
+const everywhere = (el) => [el.textContent, JSON.stringify(el.attrs), JSON.stringify(el.dataset), el.value || '', ...el.children.flatMap(everywhere)];
+
+test('设置 → 分享到 PickNest（开着同步）：三步——复制设置码（正好是那一段 JSON，令牌不进页面）、「添加快捷指令」打开 shortcuts:// 的导入、粘贴；没反应改用下载；检查收件箱；设置首页有这一行', async () => {
   const env = setup();
   try {
     env.seed();
     const main = new Element('section');
     const h = sharePage(main, { name: 'settings', sub: 'share' }, env.ctx);
-    const all_ = (el) => [el.textContent, JSON.stringify(el.attrs), JSON.stringify(el.dataset), el.value || '', ...el.children.flatMap(all_)];
-    assert.ok(text(main).includes('快捷指令要写进的仓库：me/data'));
-    const vals = allCls(main, 'shr-copy-val').map(text);
-    assert.ok(vals.includes(inboxUrl('me/data')) && inboxUrl('me/data') === 'https://api.github.com/repos/me/data/contents/inbox/');
-    for (const fidName of ['shr-c-format', 'shr-c-url', 'shr-c-auth', 'shr-c-accept', 'shr-c-accept-v', 'shr-c-message', 'shr-c-message-v', 'shr-c-content', 'shr-c-commit', 'shr-c-errkey']) {
-      await fid(main, fidName).click();
-    }
-    await settle();
-    assert.deepEqual(env.copied, [DATE_FORMAT, 'https://api.github.com/repos/me/data/contents/inbox/', 'Authorization', 'Accept', 'application/vnd.github+json', 'message', 'PickNest', 'content', 'commit', 'message']);
-    assert.equal(env.toasts.at(-1).msg, '已复制「message」');
-    assert.equal(fid(main, 'shr-c-auth').attrs['aria-label'], '复制「Authorization」');
-    // 令牌先放进快捷指令的第一个「文本」、存成变量：Authorization 的值是 Bearer + 那个变量，没有「复制」（不会把剪贴板里刚复制的令牌换掉）
-    assert.equal(fid(main, 'shr-c-bearer'), null);
-    assert.ok(allCls(main, 'shr-copy-val').some(v => text(v) === 'Bearer 令牌'));
-    assert.ok(text(main).includes('令牌只显示这一次'));
-    assert.ok(text(main).includes('「如果」：先设「类型」「是」「图像」，再点「添加条件」设「类型」「是」「照片媒体」'), '从「照片」分享的是照片媒体');
-    assert.ok(text(main).includes('「获取字典值」：获取「URL的内容」中「commit」的值'), '每次上传后查有没有存上');
-    // 令牌：页面上、属性里、复制的都没有
-    const everything = all_(main).join('\n') + env.copied.join('\n') + env.toasts.map(x => x.msg).join('\n');
-    assert.ok(!everything.includes(TOKEN), '同步的令牌一个字也不写');
+    const steps = allCls(main, 'shr-step');
+    assert.equal(steps.length, 3, '三步');
+    assert.deepEqual(steps.map(s => text(byCls(s, 'shr-num'))), ['1', '2', '3']);
+    assert.equal(byCls(main, 'shr-install').tag, 'ol', '读屏念得出第几步');
+    // ① 复制设置码：只进剪贴板，正好是捷径认的那一段；点的时候才读本机的同步设置
+    const copy = fid(main, 'shr-copy-cfg');
+    assert.equal(copy.tag, 'button');
+    assert.ok(cls(copy, 'block') && cls(copy, 'shr-big'), '铺满一行的大按钮');
+    assert.equal(text(copy), '复制设置码');
+    assert.equal(text(byCls(steps[0], 'shr-warn')), '设置码里有你的同步令牌（仓库是 me/data）：只粘贴进快捷指令，不要发给别人，也不要截图。');
+    await copy.click(); await settle();
+    assert.deepEqual(env.copied, ['{"app":"picknest","repo":"me/data","token":"github_pat_test"}']);
+    assert.deepEqual(JSON.parse(env.copied[0]), { app: 'picknest', repo: 'me/data', token: TOKEN });
+    assert.equal(env.toasts.at(-1).msg, '已复制设置码。接着点「添加快捷指令」。');
+    state.setLocal({ sync: { ...state.getLocal().sync, repo: 'someone/pick-nest-data' } });
+    await copy.click(); await settle();
+    assert.equal(env.copied.at(-1), '{"app":"picknest","repo":"someone/pick-nest-data","token":"github_pat_test"}', '这一页开着时换了仓库、令牌：复制的是现在的');
+    state.setLocal({ sync: { ...state.getLocal().sync, repo: 'me/data' } });
+    // ② 加入捷径：shortcuts:// 的导入，网址是 App 自己的网址下的捷径文件（这里没有 location：照部署的地址），网址和名字各编一次
+    const install = fid(main, 'shr-install');
+    assert.equal(install.tag, 'a');
+    assert.equal(install.attrs.href, INSTALL);
+    assert.equal(text(install), '添加快捷指令');
+    assert.ok(cls(install, 'block') && cls(install, 'shr-big'));
+    const dl = fid(main, 'shr-download');
+    assert.deepEqual([dl.tag, dl.attrs.href, dl.attrs.target, text(dl)], ['a', FILE, '_blank', '没有反应？改用下载'], '直接打开那个文件（新的一页：主屏幕 App 里就地打开回不来）');
+    // ③ 粘贴：捷径问的那一句照原样（繁体字）写出来；第一次用时 iOS 问的两句
+    assert.ok(text(steps[2]).includes('貼上 PickNest「設定 → 分享到 PickNest」裡複製的設定碼'));
+    assert.ok(text(steps[2]).includes('长按输入框、点「粘贴」刚才复制的设置码 → 点「添加快捷指令」'));
+    assert.ok(text(steps[2]).includes('api.github.com：选「始终允许」') && text(steps[2]).includes('发送通知：选「允许」'));
+    assert.ok(text(main).includes('换了同步的令牌、或者令牌到期了：回这里重新复制设置码'));
+    assert.ok(text(main).includes('试一下') && text(main).includes('点「检查收件箱」'));
+    assert.ok(text(main).includes('快捷指令里存着你的同步令牌') && text(main).includes('Revoke') && text(main).includes('下载的快捷指令文件里没有令牌'));
+    // 没有手动做捷径的那些了
+    for (const gone of ['yyyyMMdd', '格式化', 'Authorization', 'Bearer', 'Base64', '获取URL内容', 'application/vnd.github', 'Generate new token', '第 6 步']) assert.ok(!text(main).includes(gone), gone);
+    assert.equal(allCls(main, 'shr-copy').length, 0);
+    // 令牌：页面上、属性里、提示条都没有（只在剪贴板里）
+    const shown = everywhere(main).join('\n') + env.toasts.map(x => x.msg).join('\n');
+    assert.ok(!shown.includes(TOKEN), '同步的令牌一个字也不显示');
     // 检查收件箱
     await fid(main, 'shr-check').click();
     await settle();
@@ -347,22 +373,14 @@ test('设置 → 分享到 PickNest：写着仓库，同步的令牌哪儿都没
     assert.equal(text(out.children[0]), '收件箱里有 2 条分享：');
     assert.deepEqual(all(byCls(out, 'shr-shares'), el => el.tag === 'li').map(text), [`${when(NEW_ID)} · 文字 · 2 张图`, `${when(OLD_ID)} · 文字`]);
     assert.ok(fid(main, 'shr-open'));
-    // 名字不对的文件（这里是自己放的 README.md，捷径写错名字的也一样）：说有几个、举个例子、常见的写错法；不删
+    // 名字不对的文件（这里是自己放的 README.md；现在多半是以前手动做的旧捷径写的）：说有几个、举个例子、删掉旧的重新添加；不删
     const stray = byCls(out, 'shr-stray');
-    assert.equal(text(stray.children[0]), 'inbox/ 里有 1 个文件名不对的文件（例：README.md），PickNest 不认得，也不会删。多半是快捷指令里哪儿写错了：');
-    assert.ok(text(stray).includes('yyyyMMdd-HHmmss') && text(stray).includes('24 小时制') && text(stray).includes('100–999'));
+    assert.equal(text(stray.children[0]), 'inbox/ 里有 1 个文件名不对的文件（例：README.md），PickNest 不认得，也不会删。');
+    assert.deepEqual(all(stray, el => el.tag === 'li').map(text), ['多半是以前自己做的旧快捷指令写的：在「快捷指令」App 里删掉旧的，照上面重新添加一次。',
+      '这几个文件要自己到 GitHub 的 inbox 文件夹里删掉（PickNest 不删不认得的文件）。']);
     assert.ok(env.gh.files.has('inbox/README.md'));
+    assert.ok(!everywhere(main).join('\n').includes(TOKEN));
     h.cleanup();
-    // 同步没开：先要开同步，没有检查收件箱
-    state.setLocal({ sync: null });
-    const off = new Element('section');
-    sharePage(off, { name: 'settings', sub: 'share' }, env.ctx);
-    assert.ok(text(off).includes('要先开「多设备同步」'));
-    assert.equal(fid(off, 'shr-check'), null);
-    await fid(off, 'shr-sync').fire('click');
-    assert.equal(env.navs.at(-1), '/settings/sync');
-    assert.ok(text(off).includes('你的用户名/pick-nest-data'), '步骤里写一个例子');
-    assert.equal(fid(off, 'shr-c-url'), null, '网址里的仓库只是例子：不给复制');
     // 设置首页：AI 导入那一组里有「分享到 PickNest」
     const home = new Element('section');
     settings.render(home, { name: 'settings' }, { ...env.ctx, build: 'picknest-v1', setLang() {}, setTheme() {}, syncBadge: null });
@@ -370,43 +388,89 @@ test('设置 → 分享到 PickNest：写着仓库，同步的令牌哪儿都没
   } finally { env.done(); }
 });
 
-test('三种语言：快捷指令的步骤用那种语言的 iOS 叫法（繁體照台灣的「捷徑」、简体「快捷指令」、英文 Shortcuts）', () => {
+test('设置 → 分享到 PickNest：捷径文件的网址照 App 自己的网址算（换了地方部署也对）', () => {
+  const env = setup({ location: { href: 'https://someone.github.io/pick-nest/#/settings/share', protocol: 'https:', hash: '#/settings/share' } });
+  try {
+    const main = new Element('section');
+    sharePage(main, { name: 'settings', sub: 'share' }, env.ctx);
+    const file = 'https://someone.github.io/pick-nest/shortcut/%E5%AD%98%E5%88%B0%20PickNest.shortcut';
+    assert.equal(fid(main, 'shr-download').attrs.href, file);
+    assert.equal(fid(main, 'shr-install').attrs.href, 'shortcuts://import-shortcut?url=' + encodeURIComponent(file) + '&name=' + encodeURIComponent('存到 PickNest'));
+    assert.equal(new URL(fid(main, 'shr-install').attrs.href).searchParams.get('url'), file);
+  } finally { env.done(); }
+});
+
+test('设置 → 分享到 PickNest（没开同步）：只有说明和「先开多设备同步」，下面什么都没有（没有设置码、安装、检查收件箱）', async () => {
+  const env = setup({ sync: false });
+  try {
+    const off = new Element('section');
+    sharePage(off, { name: 'settings', sub: 'share' }, env.ctx);
+    assert.ok(text(off).includes('要先开「多设备同步」：快捷指令用的就是同步的仓库和令牌。'));
+    for (const f of ['shr-copy-cfg', 'shr-install', 'shr-download', 'shr-check']) assert.equal(fid(off, f), null, f);
+    assert.equal(allCls(off, 'shr-sec').length, 0, '下面没有别的几块');
+    assert.ok(!text(off).includes('null'));
+    await fid(off, 'shr-sync').fire('click');
+    assert.equal(env.navs.at(-1), '/settings/sync');
+    assert.deepEqual(env.copied, []);
+  } finally { env.done(); }
+});
+
+test('三种语言：设置码、安装、iOS 按钮的叫法照那种语言的 iOS（繁體照台灣的「捷徑」「永遠允許」、简体「快捷指令」「始终允许」、英文 Add Shortcut / Always Allow）；令牌哪种语言都不显示', async () => {
   const env = setup();
   try {
-    const want = { 'zh-Hans': ['快捷指令', '在共享表单中显示', '获取类型', '获取URL内容', '重复索引'], 'zh-Hant-TW': ['捷徑', '在分享表單中顯示', '取得類型', '取得URL內容', '重複索引', '儲存庫'],
-      en: ['Shortcuts', 'Show in Share Sheet', 'Get Type', 'Get Contents of URL', 'Repeat Index'] };
+    const want = {
+      'zh-Hans': ['复制设置码', '添加快捷指令', '设置快捷指令', '始终允许', '没有反应？改用下载', '多设备同步', '编辑操作…'],
+      'zh-Hant-TW': ['複製設定碼', '加入捷徑', '設定捷徑', '永遠允許', '沒有反應？改用下載', '儲存庫', '權杖', '編輯動作⋯', '貼上設定碼'],
+      en: ['Copy setup code', 'Add Shortcut', 'Set Up Shortcut', 'Always Allow', 'Nothing happened? Download it instead', 'Edit Actions…', '存到 PickNest'] };
+    const not = { 'zh-Hans': ['捷徑'], 'zh-Hant-TW': ['快捷指令', '令牌', '仓库', '設置碼', '恢復', '儲存庫和令牌'], en: ['Save to PickNest'] };
     for (const [lang, words] of Object.entries(want)) {
       setLang(lang);
       const main = new Element('section');
       sharePage(main, { name: 'settings', sub: 'share' }, { ...env.ctx, lang: () => lang });
-      for (const w of words) assert.ok(text(main).includes(w), `${lang}：${w}`);
-      assert.ok(!text(main).includes(TOKEN));
+      const all_ = text(main);
+      for (const w of words) assert.ok(all_.includes(w), `${lang}：${w}`);
+      for (const w of not[lang]) assert.ok(!all_.includes(w), `${lang} 不该有：${w}`);
+      const quote = byCls(main, 'shr-quote');
+      assert.deepEqual([text(quote), quote.attrs.lang], ['貼上 PickNest「設定 → 分享到 PickNest」裡複製的設定碼', 'zh-Hant-TW'], lang + '：捷径问的那一句照原样');
+      assert.equal(fid(main, 'shr-install').attrs.href, INSTALL, '捷径的名字三种语言都是「存到 PickNest」');
+      assert.ok(!everywhere(main).join('\n').includes(TOKEN));
+      await fid(main, 'shr-copy-cfg').click(); await settle();
+      assert.equal(env.copied.at(-1), '{"app":"picknest","repo":"me/data","token":"github_pat_test"}', lang + '：设置码不跟着语言变');
     }
     setLang('zh-Hant-TW');
     assert.equal(t('inbox.line', { n: 3 }), '收件匣 · 3 則分享');
+    assert.equal(t('share.cfgWarn', { repo: 'someone/pick-nest-data' }), '設定碼裡有你的同步權杖（儲存庫是 someone/pick-nest-data）：只貼進捷徑，不要傳給別人，也不要截圖。');
     setLang('en');
     assert.deepEqual([t('inbox.line', { n: 1 }), t('inbox.line', { n: 3 })], ['Inbox · 1 share', 'Inbox · 3 shares']);
   } finally { env.done(); }
 });
 
-const idAt = (d, r) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}-${r}`;
+// 现成的捷径的 id：ISO 8601（UTC 的 Z）去掉「:」
+const idAt = (d, r) => `${d.toISOString().replace(/:/g, '')}-${r}`;
 
-test('卡片上的提醒：照片被当成了文字（只到了文件名、没有图）去看第 6 步；刚分享的还在传，先不让导入', async () => {
+test('卡片上的提醒：照片被当成了文字（只到了文件名、没有图、没有链接）说多半是旧的捷径、去重新加入；有链接的不说（现成的捷径有链接时本来就不传图）；刚分享的还在传，先不让导入', async () => {
   const env = setup();
   try {
     const PHOTO_ID = '20261211-080000-11';
     env.gh.share(PHOTO_ID, { text: 'IMG_1234.HEIC\nIMG_1235.HEIC' });
     const freshId = idAt(new Date(Date.now() - 5000), '22');
     env.gh.share(freshId, { text: '刚分享的', images: [jpeg('还在传')] });
+    const LINK_ID = '2026-12-11T070000Z-5';
+    env.gh.share(LINK_ID, { text: 'https://www.xiachufang.com/recipe/1/\nIMG_2001.HEIC' });
     const main = env.mount(recipesView, { name: 'recipes' });
     await settle();
     await fid(main, 'rcp-inbox').click(); await settle();
     const sh = env.sheet();
-    const [fresh, photo] = allCls(sh.el, 'inb-share');
+    const cardOf = (id) => allCls(sh.el, 'inb-share').find(c => fid(c, 'inb-ai-' + id));
+    const fresh = cardOf(freshId), photo = cardOf(PHOTO_ID);
+    assert.equal(allCls(sh.el, 'inb-share')[0], fresh, '刚分享的（ISO 8601、UTC）是最新的');
+    assert.equal(byCls(cardOf(LINK_ID), 'inb-hint').hidden, true, '有链接：现成的捷径本来就不传图，不提醒');
+    assert.equal(text(byCls(cardOf(LINK_ID), 'inb-host')), 'xiachufang.com');
     assert.equal(text(byCls(photo, 'inb-text')), '没有文字', '文件名不是字');
     const hint = byCls(photo, 'inb-hint');
     assert.equal(hint.hidden, false);
-    assert.equal(text(hint.children[0]), '图没有传上来：快捷指令把照片当成了文字（只收到文件名）。照「分享到 PickNest」第 6 步，在「如果」里加上「照片媒体」。');
+    assert.equal(text(hint.children[0]), '图没有传上来（只收到文件名）：多半是以前自己做的旧快捷指令。在「快捷指令」App 里删掉它，照「分享到 PickNest」重新添加一次。');
+    assert.equal(text(hint.children[1]), '重新添加快捷指令');
     // 刚分享的：写着还在传，「AI 导入」点了不开面板；收件匣在它传完以后自己再列一次
     assert.equal(text(byCls(fresh, 'inb-fresh')), '刚分享的，快捷指令可能还在传图：等一下再导入。');
     const ai = fid(sh.el, 'inb-ai-' + freshId);

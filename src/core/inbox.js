@@ -1,25 +1,28 @@
 // @ts-check
 // 收件匣（第 23 步「分享到 PickNest」）：iOS 不让主屏幕上的网页 App 出现在分享表单里，所以分享靠「捷径」——它在分享表单里，
-// 把这一次分享的东西用 GitHub contents API 的 PUT 直接写进同步仓库的 inbox/（捷径里只用「取得 URL 内容」，不用拼嵌套的 JSON）：
-//   inbox/<id>.txt       这一次分享的文字（UTF-8；分享的链接也在里面，一样一行）。捷径先传它
-//   inbox/<id>-<n>.jpg   第 n 张图（捷径缩到长边 1600、转成 JPEG），文字传完再一张张传
-//   id = yyyyMMdd-HHmmss-<随机>：手机上分享的时刻（本机时间）+ 一个随机数，只拿来分组、排先后、显示时间
+// 把这一次分享的东西用 GitHub contents API 的 PUT 直接写进同步仓库的 inbox/：
+//   inbox/<id>.txt       这一次分享的文字（UTF-8；分享的链接也在里面，一样一行；只分享了图的，可能只有图的文件名、也可能是空的）。捷径先传它
+//   inbox/<id>-<n>.jpg   第 n 张图（1 起；捷径缩到长边 1600、转成 JPEG、不带元数据），文字传完再一张张传；分享里有链接时不传图
+//   id：分享的时刻 + 「-」+ 一个随机数，只拿来分组、排先后、显示时间。现成的捷径写 ISO 8601（2026-12-11T093005p0800-482，带着时区），
+//   以前手动做的写 yyyyMMdd-HHmmss-<随机>（本机时间），两种都认（写法在 core/sync.js 的 INBOX_ID_SRC）
+// 捷径是现成的（2026-12-12 起，shortcut/存到 PickNest.shortcut，签好名的）：公开的文件里没有令牌，装的时候捷径问一句，用户贴进
+// 「设置 → 分享到 PickNest」复制的设置码（shortcutConfig：仓库和同步的令牌），令牌只存进那台 iPhone 上的捷径里。
 // App 按 id 把文件归成一则则分享（后到的图并进同一则），只读、只删这几种名字的文件；认不出的文件不列、不删（可能是以后的版本、用户自己放的、
-// 捷径写错了名字的：「检查收件匣」里说有几个、可能是哪儿写错了）。
+// 旧的捷径写错了名字的：「检查收件匣」里说有几个）。
 // 收件匣不是数据：不在 picknest.json 里（没有合并的规则）、不进备份；取下来的文字和图只放在内存里（这次打开期间），不存进本机。
 // 什么也不自动识别：用户在收件匣里点「AI 导入」才用 AI（ui/inbox.js → ui/aiImport.js）；导入的食谱保存了、或者点了「删除」才删仓库里的文件。
 //
-// 这里是纯的规则（认文件、整理文字、挑链接、交给 AI 导入的输入、本机记着要删的那几则）和 createInbox（列、取、删的节奏和缓存）；
+// 这里是纯的规则（认文件、整理文字、挑链接、交给 AI 导入的输入、本机记着要删的那几则、捷径的设置码和网址）和 createInbox（列、取、删的节奏和缓存）；
 // 发请求在 core/sync.js（inboxList / inboxBytes / inboxDelete），什么时候列由 app.js 定（一轮同步成功以后、「食谱」页开着时；打开收件匣时）。
 import { isObj, str } from './util.js';
 import { cleanUrl, isShareSnippet, linksIn, AI_MAX_TEXT, AI_MAX_IMAGES } from './aiImport.js';
-import { INBOX_DIR, INBOX_PATH_RE, temporary } from './sync.js';
+import { INBOX_DIR, INBOX_PATH_RE, INBOX_ID_SRC, APP_ID, temporary } from './sync.js';
 import { jpegSize, PHOTO_MAX_PIXELS } from './photo.js';
 export { INBOX_DIR, INBOX_PATH_RE };
 
 // 文字最多下载多大：AI 导入只收 AI_MAX_TEXT（2 万）个字，UTF-8 最多 4 字节一个；再大多半是整页网页的源码，不下载，说一句
 export const INBOX_TEXT_MAX_BYTES = 256 * 1024;
-// 一张图最多多大：捷径缩到 1600 的 JPEG 一般几百 KB；捷径没缩（漏了一步）的原图十几 MB，下载慢又占内存，不下载，说一句
+// 一张图最多多大：捷径缩到 1600 的 JPEG 一般几百 KB；旧的捷径没缩（漏了一步）的原图十几 MB，下载慢又占内存，不下载，说一句
 export const INBOX_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const INBOX_GONE_MAX = 100;           // 本机记着要删的最多几则（删不掉的不能一直攒）
 export const INBOX_AUTO_MS = 20000;          // 自动列（一轮同步之后）最多多久一次：改着清单时一两秒就一轮
@@ -29,10 +32,10 @@ export const INBOX_SETTLE_MS = 60000;
 // 删不掉、又不是暂时的问题（令牌没权限、GitHub 说不行）：下次隔多久再试（每次加倍，最多一天）；断网、请求太多照旧下一轮就试
 const RETRY_MIN_MS = 60000, RETRY_MAX_MS = 864e5;
 
-const ID_SRC = '(\\d{8}-\\d{6}-[A-Za-z0-9]{1,32})';
-const ID_RE = new RegExp('^' + ID_SRC + '$');
-const TEXT_RE = new RegExp('^' + ID_SRC + '\\.txt$');
-const IMAGE_RE = new RegExp('^' + ID_SRC + '-(\\d{1,4})\\.jpe?g$', 'i');
+const ID_RE = new RegExp('^' + INBOX_ID_SRC + '$');
+const TEXT_RE = new RegExp('^(' + INBOX_ID_SRC + ')\\.txt$');
+// 不用 i：id 里的 T、Z、p 大小写不能放宽（进地址的 INBOX_PATH_RE 也不放宽，认了下载不了）；只有扩展名不论大小写
+const IMAGE_RE = new RegExp('^(' + INBOX_ID_SRC + ')-(\\d{1,4})\\.[jJ][pP][eE]?[gG]$');
 
 /** @typedef {{ name: string, path: string, sha: string, size: number }} InboxFile */
 /** @typedef {InboxFile & { n: number }} InboxImage */
@@ -44,26 +47,42 @@ const IMAGE_RE = new RegExp('^' + ID_SRC + '-(\\d{1,4})\\.jpe?g$', 'i');
 /** 是不是分享的 id（本机记着要删的只收这种） @param {unknown} s */
 export const isShareId = (s) => typeof s === 'string' && ID_RE.test(s);
 
+// 现成的捷径的 id：日期 T 时分[秒[.小数]][时区]-随机；时区 Z = UTC，p0800 = +08:00，-0500 = −05:00，没写 = 手机的本机时间
+const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})(\d{2})(?:(\d{2})(?:\.(\d{1,9}))?)?(Z|p\d{4}|-\d{4})?-[A-Za-z0-9]{1,32}$/;
+const OLD_TIME = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-[A-Za-z0-9]{1,32}$/;
 /**
- * id 里的时刻（手机本机时间）→ 毫秒。手机用的不是公历时捷径照那种历写年份：民国（0114 → +1911）、佛历（2569 → −543）换回公历；
- * 别的读不出来、日期不对 → null（显示成「时间不明」）
+ * id 里的时刻 → 毫秒（绝对的时刻：带着时区的照时区算，没有时区的、旧的 yyyyMMdd-HHmmss 照这台设备的本机时间）。
+ * 旧的捷径在手机用的不是公历时照那种历写年份：民国（0114 → +1911）、佛历（2569 → −543）换回公历（ISO 8601 一直是公历，这样换也碰不到它）；
+ * 别的读不出来、日期时间不对、时区超过 ±14:00 的 → null（显示成「时间不明」）
  * @param {unknown} id
  */
 export function shareTime(id) {
-  const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-/.exec(str(id));
+  const s = str(id);
+  const iso = ISO_TIME.exec(s), m = iso || OLD_TIME.exec(s);
   if (!m) return null;
-  let [y, mo, d, hh, mm, ss] = m.slice(1).map(Number);
+  let [y, mo, d, hh, mm, ss] = m.slice(1, 7).map(x => Number(x || 0));
   if (y >= 50 && y <= 200) y += 1911;
   else if (y >= 2500 && y <= 2700) y -= 543;
   if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mm > 59 || ss > 59) return null;
-  const t = new Date(y, mo - 1, d, hh, mm, ss);
-  return t.getMonth() === mo - 1 && t.getDate() === d ? t.getTime() : null;
+  const ms = iso && iso[7] ? Number(iso[7].slice(0, 3).padEnd(3, '0')) : 0;
+  const zone = iso ? iso[8] || '' : '';
+  if (!zone) {
+    const t = new Date(y, mo - 1, d, hh, mm, ss, ms);
+    return t.getMonth() === mo - 1 && t.getDate() === d ? t.getTime() : null;
+  }
+  const utc = Date.UTC(y, mo - 1, d, hh, mm, ss, ms), day = new Date(utc);
+  if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return null;
+  if (zone === 'Z') return utc;
+  const oh = Number(zone.slice(1, 3)), om = Number(zone.slice(3, 5));
+  if (oh > 14 || om > 59) return null;
+  // 当地 09:30 +08:00 是 UTC 01:30：减掉时区
+  return utc - (zone[0] === 'p' ? 1 : -1) * (oh * 60 + om) * 60000;
 }
 
 /**
  * 目录列表（contents API 的数组）→ { shares：一则则分享，新的在前（按时刻；读不出时刻的放后面、照 id）, stray：认不出的文件名 }。
  * 只认 <id>.txt 和 <id>-<n>.jpg / .jpeg（同一个 id 的归成一则：后到的图并进来，不另成一则）；别的文件不列、不删（stray 只拿来提醒：
- * 捷径写错了名字的就在这里面；. 开头的隐藏文件、文件夹不算）；太大的不下载（skipped），删的时候照样删
+ * 旧的、手动做的捷径写错了名字的就在这里面；. 开头的隐藏文件、文件夹不算）；太大的不下载（skipped），删的时候照样删
  * @param {unknown} entries @returns {{ shares: Share[], stray: string[] }}
  */
 export function inboxFrom(entries) {
@@ -108,10 +127,10 @@ export function shareFresh(share, now = Date.now()) {
   return at != null && now - at < INBOX_SETTLE_MS && at - now < 60000;
 }
 
-// 照片被当成文字交给捷径时，有的版本只剩一个文件名（IMG_1234.HEIC）：不是用户分享的字
+// 照片被当成文字交给捷径时只剩一个文件名（IMG_1234.HEIC；现成的捷径只分享了图时 .txt 里也可能只有这几行）：不是用户分享的字
 const FILE_LINE = /^[^\s:/\\]{1,100}\.(?:jpe?g|png|heic|heif|gif|webp|tiff?)$/i;
 const BARE_URL = /^https?:\/\/\S+$/i;
-/** 分享来的字里有几行只是图片的文件名（捷径把照片当成了文字：「如果」没认出是图；收件匣的卡片上提醒去改第 6 步） @param {unknown} raw */
+/** 分享来的字里有几行只是图片的文件名（又没有图、也没有链接时：旧的捷径把照片当成了文字，收件匣的卡片上提醒重新加入捷径） @param {unknown} raw */
 export function photoNamesIn(raw) {
   return str(raw).split(/\r\n?|\n/).filter(l => FILE_LINE.test(l.trim())).length;
 }
@@ -163,6 +182,41 @@ export function importInput({ text = '', images = [], skipped = 0, failed = 0 } 
   const list = Array.isArray(images) ? images : [];
   const n = (/** @type {unknown} */ x) => Math.max(0, Number(x) || 0);
   return { text: tx, url, images: list.slice(0, AI_MAX_IMAGES), notes: { cut, moreImages: Math.max(0, list.length - AI_MAX_IMAGES), skipped: n(skipped), failed: n(failed) } };
+}
+
+// ---------- 现成的捷径（2026-12-12 起：设置 → 分享到 PickNest 三步加入） ----------
+// 仓库里签好名的 shortcut/存到 PickNest.shortcut（公开的：里面没有令牌）。装的时候捷径问一句，用户贴进 shortcutConfig 的那一段 JSON
+// （捷径用「从输入中获取字典」取 repo、token），令牌只存进那台 iPhone 上的捷径。
+export const SHORTCUT_FILE = 'shortcut/存到 PickNest.shortcut';
+export const SHORTCUT_NAME = '存到 PickNest';
+// 装的时候捷径问的那一句（写在捷径里的繁體字，三种语言的页面都照原样引用，好让人认出来；捷径里改了这里跟着改）
+export const SHORTCUT_QUESTION = '貼上 PickNest「設定 → 分享到 PickNest」裡複製的設定碼';
+// App 放在哪（GitHub Pages）：只在算不出自己的网址（file:// 打开的截图、测试）时用；平常照 App 自己的网址算，换了地方部署也对
+export const APP_HOME = 'https://chizhangrit.github.io/pick-nest/';
+
+/**
+ * 捷径文件的完整网址（「快捷指令」App 只收 https 的完整网址）：照 App 自己的网址（location.href）算，路径用 encodeURI 编（中文和空格）；
+ * 给的不是 http(s) 的网址 → 照 APP_HOME 算
+ * @param {unknown} [base]
+ */
+export function shortcutFileUrl(base) {
+  let from = APP_HOME;
+  try { const b = new URL(str(base)); if (b.protocol === 'https:' || b.protocol === 'http:') from = b.href; } catch (e) { /* 照 APP_HOME */ }
+  const u = new URL(encodeURI(SHORTCUT_FILE), from);
+  u.search = ''; u.hash = '';
+  return u.href;
+}
+/** 「加入捷径」：打开「快捷指令」App 的导入（网址、名字各编一次：网址里本来的 %xx 变成 %25xx，App 解一次正好是原来的网址） @param {string} fileUrl */
+export const shortcutInstallUrl = (fileUrl) => `shortcuts://import-shortcut?url=${encodeURIComponent(fileUrl)}&name=${encodeURIComponent(SHORTCUT_NAME)}`;
+/**
+ * 设置码：装捷径时贴进去的那一段，正好是 {"app":"picknest","repo":"<owner/repo>","token":"<同步的令牌>"}（键的先后、没有空格都照捷径认的写）。
+ * 没开同步、缺仓库或令牌 → null。只拿来复制，不显示（这一页常被截图）
+ * @param {{ repo?: unknown, token?: unknown } | null | undefined} cfg
+ */
+export function shortcutConfig(cfg) {
+  const c = /** @type {Record<string, unknown>} */ (isObj(cfg) ? cfg : {});
+  const repo = str(c.repo).trim(), token = str(c.token).trim();
+  return repo && token ? JSON.stringify({ app: APP_ID, repo, token }) : null;
 }
 
 // ---------- 本机记着要删的（picknest.local 的 inboxGone = { repo, ids }，不同步、不进备份） ----------

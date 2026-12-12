@@ -45,9 +45,17 @@ export const SYNC_FILE = 'picknest.json';
 export const APP_ID = 'picknest';
 export const CODE_PREFIX = 'picknest-sync:';
 // 收件匣（第 23 步）：捷径写分享的文件夹；进地址的路径只收分享的那两种文件名（列表是 GitHub 给的，用之前再查一遍：inbox/.、inbox/.. 这种进不了地址）。
-// 文件名的规矩在 core/inbox.js（这里和那边的 ID 写法要一样）
+// 文件名的规矩在 core/inbox.js（它也用这里的 INBOX_ID_SRC：认文件和进地址是同一个写法）。一则分享的 id 有两种：
+//   现成的捷径（2026-12-12 起）：ISO 8601 去掉「:」、「+」换成「p」，再接「-」和随机数——2026-12-11T093005p0800-482、2026-12-11T013005Z-482、
+//     2026-12-11T093005-0500-482；可能带小数秒（093005.123）、可能没有秒（0930）、可能没有时区（= 手机的本机时间）。ISO 8601 不看手机的地区、
+//     12 小时制、民国历，捷径的「格式化日期」写出来总是这个样子
+//   以前手动做的捷径：yyyyMMdd-HHmmss-<随机>（本机时间），照样认
+// 时区只能是 Z、p 或 - 加四位数：负的时区也是「-」开头，四位数才算时区，后面一定还有「-<随机>」，图的「-<n>.jpg」又在那之后，所以拆法只有一种
+const INBOX_ISO_ID = '\\d{4}-\\d{2}-\\d{2}T\\d{4}(?:\\d{2}(?:\\.\\d{1,9})?)?(?:Z|p\\d{4}|-\\d{4})?-[A-Za-z0-9]{1,32}';
+const INBOX_OLD_ID = '\\d{8}-\\d{6}-[A-Za-z0-9]{1,32}';
+export const INBOX_ID_SRC = `(?:${INBOX_ISO_ID}|${INBOX_OLD_ID})`;
 export const INBOX_DIR = 'inbox';
-export const INBOX_PATH_RE = /^inbox\/\d{8}-\d{6}-[A-Za-z0-9]{1,32}(?:\.txt|-\d{1,4}\.[jJ][pP][eE]?[gG])$/;
+export const INBOX_PATH_RE = new RegExp(`^inbox/${INBOX_ID_SRC}(?:\\.txt|-\\d{1,4}\\.[jJ][pP][eE]?[gG])$`);
 // object 格式：超过 1 MB 的文件也能拿到 sha（content 是空的），默认格式会直接报错
 const ACCEPT_OBJ = 'application/vnd.github.object+json', ACCEPT_RAW = 'application/vnd.github.raw+json';
 const VERIFY_MS = 5 * 60 * 1000;              // 「仓库是私有的」确认多久有效（仓库可能被改成公开、删掉重建）
@@ -369,8 +377,8 @@ export function createSync(o) {
   // 要传的图：有食谱用着的（删掉的食谱的也传：别的设备可能从「最近删除」里恢复），编辑过的图的原图也传（第 22 步：别的设备上要能再编辑、还原原图）。
   // 页面要看的那张按需下载时查 mime 也按它（原图在编辑器里按需下载）
   const UP_REFS = { includeDeleted: true, originals: true };
-  /** @param {SyncConfig} cfg @param {string} p */
-  const pathOf = (cfg, p) => `/repos/${cfg.repo}/contents/${p}`;
+  /** 文件的路径一段一段编码再进地址（收件匣的文件名、图的名字现在都只有字母数字和 - . ，编了也一样；以后多了别的字符也不会拼错地址） @param {SyncConfig} cfg @param {string} p */
+  const pathOf = (cfg, p) => `/repos/${cfg.repo}/contents/${String(p).split('/').map(encodeURIComponent).join('/')}`;
   /** 读 JSON，读不出来当没有（只用来核对 sha） @param {any} r */
   const jsonOrNull = async (r) => { try { return await r.json(); } catch (e) { return null; } };
 
