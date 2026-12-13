@@ -69,7 +69,8 @@ u_b64 = U(); add(A('base64encode', UUID=u_b64, WFInput=att(out(u_txt, 'Text')), 
 upload([var('ShareID'), '.txt'], u_b64)
 add(A('conditional', GroupingIdentifier=g, WFControlFlowMode=2))
 # 图：分享里没有链接时才取（有链接时「从输入中获取图像」会把网页上的图都拿来）；长边缩到 1600 → JPEG（不带地点）→ base64
-u_urls = U(); add(A('detect.link', UUID=u_urls, WFInput=att(INPUT)))
+# 「从输入中获取 URL」要的是文本形式的输入（给附件的话编辑器里是淡色的「输入」，等于没给，会拿上一个动作的输出）
+u_urls = U(); add(A('detect.link', UUID=u_urls, WFInput=tok(INPUT)))
 g = U()
 add(A('conditional', GroupingIdentifier=g, WFControlFlowMode=0, **cond(out(u_urls, 'URLs'), EMPTY)))
 u_imgs = U(); add(A('detect.images', UUID=u_imgs, WFInput=att(INPUT)))

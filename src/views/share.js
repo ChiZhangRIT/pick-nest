@@ -2,7 +2,7 @@
 //   说明（在别的 App 里点「分享」→「存到 PickNest」进收件匣、点了「AI 导入」才用 AI；为什么要用捷径）；
 //   同步没开：先要开（去「多设备同步」），下面什么都没有（捷径用的就是同步的仓库和令牌）；
 //   开着：三步加入捷径——① 复制设置码（core/inbox.js 的 shortcutConfig：仓库 + 同步的令牌，只复制、不显示：这一页常被截图）
-//     ② 「加入捷径」打开「快捷指令」App 的导入（shortcutInstallUrl），下面「没有反应？改用下载」直接链到那个文件
+//     ② 「加入捷径」打开 iCloud 上的捷径（SHORTCUT_URL），下面「没有反应？复制链接」好贴到 Safari 里
 //     ③ 捷径问一句（SHORTCUT_QUESTION，照原样引用），长按粘贴设置码；第一次用时 iOS 问的两句（连 api.github.com、通知）；换了令牌、到期了重新复制、重新加入；
 //   试一下：去 Safari / 小红书分享一次，回来「检查收件箱」（ctx.inbox.refresh force）和现在有的几则（时间 · 文字 · 几张图），「到「食谱」里看收件箱」；
 //     inbox/ 里有认不出名字的文件：说有几个、举一个例子——现在多半是以前手动做的旧捷径写的，删掉它、重新加入（不删那些文件）；
@@ -12,10 +12,7 @@
 import { h, icon, pushFrame, copyText, linkTo } from '../ui/dom.js';
 import { t } from '../i18n.js';
 import { shareWhen, inboxErrText } from '../ui/inbox.js';
-import { shortcutConfig, shortcutFileUrl, shortcutInstallUrl, SHORTCUT_QUESTION } from '../core/inbox.js';
-
-/** App 自己的网址（算捷径文件的完整网址）：测试、file:// 截图里没有就交给 shortcutFileUrl 照部署的地址算 */
-const here = () => { try { return globalThis.location ? String(globalThis.location.href) : ''; } catch (e) { return ''; } };
+import { shortcutConfig, SHORTCUT_URL, SHORTCUT_QUESTION } from '../core/inbox.js';
 
 /** @param {any} main @param {any} params @param {any} ctx */
 export function sharePage(main, params, ctx) {
@@ -72,7 +69,11 @@ export function sharePage(main, params, ctx) {
     const ok = !!code && await copyText(code);
     if (!dead) ctx.toast(ok ? t('share.cfgCopied') : t('sync.copyFail'), { ms: 7000 });
   }
-  const fileUrl = shortcutFileUrl(here());
+  /** 「加入捷径」没反应时（主屏幕 App 里打开的小浏览器没接住）：复制 iCloud 链接，用户贴到 Safari 里打开 */
+  async function copyLink() {
+    const ok = await copyText(SHORTCUT_URL);
+    if (!dead) ctx.toast(ok ? t('share.linkCopied') : t('sync.copyFail'), { ms: 7000 });
+  }
   /** 一步：左边圆的数字（读屏不念：ol 自己会说第几项），右边这一步的东西 @param {number} n @param {any[]} kids */
   const step = (n, kids) => h('li.shr-step', null, h('span.shr-num', { 'aria-hidden': 'true' }, String(n)), h('div.shr-step-body', null, ...kids));
   const install = () => h('section.set-sec.shr-sec', null, h('h2.group-h', null, t('share.setupH')),
@@ -82,9 +83,9 @@ export function sharePage(main, params, ctx) {
           h('button.btn.primary.block.shr-big', { type: 'button', dataset: { fid: 'shr-copy-cfg' }, onclick: copyConfig }, icon('copy'), h('span', null, t('share.copyCfg'))),
           h('p.small.shr-warn', null, t('share.cfgWarn', { repo }))]),
         step(2, [
-          h('a.btn.primary.block.shr-big', { href: shortcutInstallUrl(fileUrl), dataset: { fid: 'shr-install' } }, icon('plus'), h('span', null, t('share.install'))),
-          // 「快捷指令」App 没接住导入的链接时：直接打开文件（新的一页：主屏幕 App 里就地打开一个下载，回不来）
-          h('a.shr-fallback', { href: fileUrl, target: '_blank', rel: 'noopener', dataset: { fid: 'shr-download' } }, t('share.fallback'))]),
+          // iCloud 的链接：「快捷指令」App 接过去显示「添加快捷指令」（新的一页：主屏幕 App 里就地打开回不来）
+          h('a.btn.primary.block.shr-big', { href: SHORTCUT_URL, target: '_blank', rel: 'noopener', dataset: { fid: 'shr-install' } }, icon('plus'), h('span', null, t('share.install'))),
+          h('button.link-btn.shr-fallback', { type: 'button', dataset: { fid: 'shr-copy-link' }, onclick: copyLink }, t('share.fallback'))]),
         step(3, [
           h('p.shr-step-text', null, t('share.step3')),
           // 捷径里写的那一句，照原样（繁體字，不经过 t()）：看到的和这里的一样才认得出

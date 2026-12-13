@@ -185,29 +185,15 @@ export function importInput({ text = '', images = [], skipped = 0, failed = 0 } 
 }
 
 // ---------- 现成的捷径（2026-12-12 起：设置 → 分享到 PickNest 三步加入） ----------
-// 仓库里签好名的 shortcut/存到 PickNest.shortcut（公开的：里面没有令牌）。装的时候捷径问一句，用户贴进 shortcutConfig 的那一段 JSON
-// （捷径用「从输入中获取字典」取 repo、token），令牌只存进那台 iPhone 上的捷径。
-export const SHORTCUT_FILE = 'shortcut/存到 PickNest.shortcut';
+// 发布在 iCloud 上的「存到 PickNest」：tools/build-shortcut.py 生成 → 在登录了 iCloud 的 Mac 上签名、双击导入（问的那一格留空）→「拷贝 iCloud 链接」。
+// 「快捷指令」App 的导入（shortcuts://import-shortcut）只收 iCloud 的链接，放在这个网站上的文件导入不了（2026-12-12 在 iPhone 上试过：
+// 「The shortcut URL provided was invalid」），主屏幕 App 里直接打开那个文件是一页空白。链接是公开的，谁点都能加；里面没有令牌：
+// 装的时候捷径问一句，用户贴进 shortcutConfig 的那一段 JSON（捷径用「从输入中获取字典」取 repo、token），令牌只存进那台 iPhone 上的捷径。
+// 改了捷径（重新生成、签名、导入、分享）链接会变：换这里
+export const SHORTCUT_URL = 'https://www.icloud.com/shortcuts/37e51ddcc31e414594eb629dbf7a515b';
 export const SHORTCUT_NAME = '存到 PickNest';
 // 装的时候捷径问的那一句（写在捷径里的繁體字，三种语言的页面都照原样引用，好让人认出来；捷径里改了这里跟着改）
 export const SHORTCUT_QUESTION = '貼上 PickNest「設定 → 分享到 PickNest」裡複製的設定碼';
-// App 放在哪（GitHub Pages）：只在算不出自己的网址（file:// 打开的截图、测试）时用；平常照 App 自己的网址算，换了地方部署也对
-export const APP_HOME = 'https://chizhangrit.github.io/pick-nest/';
-
-/**
- * 捷径文件的完整网址（「快捷指令」App 只收 https 的完整网址）：照 App 自己的网址（location.href）算，路径用 encodeURI 编（中文和空格）；
- * 给的不是 http(s) 的网址 → 照 APP_HOME 算
- * @param {unknown} [base]
- */
-export function shortcutFileUrl(base) {
-  let from = APP_HOME;
-  try { const b = new URL(str(base)); if (b.protocol === 'https:' || b.protocol === 'http:') from = b.href; } catch (e) { /* 照 APP_HOME */ }
-  const u = new URL(encodeURI(SHORTCUT_FILE), from);
-  u.search = ''; u.hash = '';
-  return u.href;
-}
-/** 「加入捷径」：打开「快捷指令」App 的导入（网址、名字各编一次：网址里本来的 %xx 变成 %25xx，App 解一次正好是原来的网址） @param {string} fileUrl */
-export const shortcutInstallUrl = (fileUrl) => `shortcuts://import-shortcut?url=${encodeURIComponent(fileUrl)}&name=${encodeURIComponent(SHORTCUT_NAME)}`;
 /**
  * 设置码：装捷径时贴进去的那一段，正好是 {"app":"picknest","repo":"<owner/repo>","token":"<同步的令牌>"}（键的先后、没有空格都照捷径认的写）。
  * 没开同步、缺仓库或令牌 → null。只拿来复制，不显示（这一页常被截图）

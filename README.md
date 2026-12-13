@@ -239,7 +239,7 @@ iPhone 上底栏五个：**清单** ｜ **商店** ｜ **食谱** ｜ **日历**
 - 还没开同步：只说要先开（「去开多设备同步」），下面什么都没有——快捷指令用的就是同步的仓库和令牌
 - 开着同步：三步，一步一个大按钮
   1. 「**复制设置码**」：复制一段 `{"app":"picknest","repo":"<你的仓库>","token":"<同步的令牌>"}`。令牌在页面上哪儿都不显示，只进剪贴板；旁边写着设置码里有你的令牌，只粘贴进快捷指令，不要发给别人、不要截图
-  2. 「**添加快捷指令**」：打开「快捷指令」App 的导入（`shortcuts://import-shortcut?url=…&name=存到 PickNest`，文件是这个网站上的 `shortcut/存到 PickNest.shortcut`，网址照 App 自己的网址算）；没反应的点下面「没有反应？改用下载」，直接打开那个文件
+  2. 「**添加快捷指令**」：打开 iCloud 上的「存到 PickNest」（公开的链接，谁都能添加；里面没有令牌），「快捷指令」App 接过去显示「添加快捷指令」；没反应的点下面「没有反应？复制链接」，粘贴到 Safari 的地址栏里打开
   3. 快捷指令问一个问题「貼上 PickNest「設定 → 分享到 PickNest」裡複製的設定碼」：长按粘贴刚才复制的设置码 →「添加快捷指令」。第一次分享时 iOS 会问能不能连接 api.github.com（选「始终允许」）、能不能发送通知（选「允许」）
 - 快捷指令做的事：分享的东西整个当成文字写成 `inbox/<编号>.txt`；分享里没有链接时，每张图缩到长边 1600、转成 JPEG（不带照片的元数据）写成 `inbox/<编号>-<n>.jpg`（n 从 1 起）。编号是分享的时刻（ISO 8601，带着时区，像 `2026-12-11T093005p0800-482`）加一个随机数，不受手机的地区、12 小时制、民国历影响。存上了通知「已存到收件匣」，没存上弹出「沒存上 PickNest」和 GitHub 说的原因
 - 换了同步的令牌、令牌到期了：回这里重新复制设置码，在「快捷指令」App 里删掉「存到 PickNest」再添加一次
@@ -512,7 +512,7 @@ python3 -m http.server 8792 --bind 127.0.0.1
 
 营养数据表（`src/data/nutrition.js`）是生成的，不要手改：改 `tools/nutrition-map.mjs`，再运行 `node tools/build-nutrition.mjs <SR Legacy CSV 的目录>`（见上面「营养数据」；下载的 CSV 只当数据读，放在仓库外面），然后 `prepare-release`。
 
-「存到 PickNest」捷径（`shortcut/存到 PickNest.shortcut`，已签名）由 `python3 -I tools/build-shortcut.py 输出.shortcut` 生成（里面没有任何令牌：设定码是安装时的导入问题，填进第一个「文本」）；签名只能在登录了 iCloud 的 Mac 的「终端」里做（开发用的沙盒里不行）：`shortcuts sign --mode anyone --input 输出.shortcut --output "shortcut/存到 PickNest.shortcut"`。改了捷径里的问句，`core/inbox.js` 的 `SHORTCUT_QUESTION` 要跟着改；改了上传的文件名或设定码的格式，收件匣的解析（`core/sync.js` 的 `INBOX_ID_SRC`）、设置页的「复制设定码」要一起改。
+「存到 PickNest」捷径发布在 iCloud 上（`core/inbox.js` 的 `SHORTCUT_URL`；「快捷指令」App 的导入只收 iCloud 的链接，放在这个网站上的文件导入不了）。改捷径：`python3 -I tools/build-shortcut.py 输出.shortcut` 生成（里面没有任何令牌：设定码是安装时的导入问题，填进第一个「文本」）→ 在登录了 iCloud 的 Mac 的「终端」里签名（开发用的沙盒里不行）：`shortcuts sign --mode anyone --input 输出.shortcut --output 签好的.shortcut` → 双击导入（Mac 上设置的那一格会一直弹，留空点「添加快捷指令」、关掉就好，其实已经加进去了）→ 打开它确认第一个「文本」是空的 → 右键「共享」→「拷贝 iCloud 链接」→ 换掉 `SHORTCUT_URL`。改了捷径里的问句，`core/inbox.js` 的 `SHORTCUT_QUESTION` 要跟着改；改了上传的文件名或设定码的格式，收件匣的解析（`core/sync.js` 的 `INBOX_ID_SRC`）、设置页的「复制设定码」要一起改。
 
 改了图标（`icons/icon.svg`）后运行 `swift tools/render-icons.swift` 重新生成 PNG（只用 macOS 自带的 AppKit），再运行上面的 `prepare-release`。
 

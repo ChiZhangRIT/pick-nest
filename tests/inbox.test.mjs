@@ -11,7 +11,7 @@ import { blankState, ensureSeeds } from '../src/core/store.js';
 import { AI_MAX_TEXT, AI_MAX_IMAGES, checkInput, linkMode } from '../src/core/aiImport.js';
 import {
   sharesFrom, inboxFrom, shareTime, shareFresh, isShareId, cleanShareText, photoNamesIn, importInput, hostOf, goneIds, gonePatch, createInbox,
-  shortcutConfig, shortcutFileUrl, shortcutInstallUrl, SHORTCUT_FILE, SHORTCUT_NAME, APP_HOME,
+  shortcutConfig, SHORTCUT_URL, SHORTCUT_NAME,
   INBOX_TEXT_MAX_BYTES, INBOX_IMAGE_MAX_BYTES, INBOX_AUTO_MS, INBOX_GONE_MAX, INBOX_SETTLE_MS, INBOX_PATH_RE,
 } from '../src/core/inbox.js';
 import { jpegSize, PHOTO_MAX_PIXELS } from '../src/core/photo.js';
@@ -501,20 +501,12 @@ test('sync 的收件匣：现成的捷径的文件（负的时区、小数秒）
   assert.equal(encodeURIComponent(`${ID}-2.jpg`), `${ID}-2.jpg`, '名字里没有要编码的字（没有 +）');
 });
 
-test('现成的捷径：设置码正好是 {"app","repo","token"} 那一段 JSON；捷径文件的网址照 App 自己的网址算（中文、空格编码），「加入捷径」的链接网址和名字各编一次', () => {
+test('现成的捷径：设置码正好是 {"app","repo","token"} 那一段 JSON；「加入捷径」是 iCloud 上的链接', () => {
   assert.equal(shortcutConfig({ repo: 'someone/pick-nest-data', token: 'github_pat_test', sha: 'x', dirty: true, tokenExp: 1 }),
     '{"app":"picknest","repo":"someone/pick-nest-data","token":"github_pat_test"}', '只有这三样，别的同步设置不带');
   assert.equal(shortcutConfig({ repo: ' someone/pick-nest-data ', token: ' github_pat_test\n' }), '{"app":"picknest","repo":"someone/pick-nest-data","token":"github_pat_test"}');
   for (const off of [null, undefined, {}, { repo: 'someone/pick-nest-data' }, { token: 'github_pat_test' }, { repo: '', token: '' }]) assert.equal(shortcutConfig(off), null);
-  assert.deepEqual([SHORTCUT_FILE, SHORTCUT_NAME], ['shortcut/存到 PickNest.shortcut', '存到 PickNest']);
-  const FILE = 'https://chizhangrit.github.io/pick-nest/shortcut/%E5%AD%98%E5%88%B0%20PickNest.shortcut';
-  assert.equal(shortcutFileUrl('https://chizhangrit.github.io/pick-nest/#/settings/share'), FILE);
-  assert.equal(shortcutFileUrl('https://chizhangrit.github.io/pick-nest/index.html?x=1#/settings/share'), FILE, '不带 query、hash');
-  assert.equal(shortcutFileUrl('https://someone.example/apps/picknest/#/settings/share'), 'https://someone.example/apps/picknest/shortcut/%E5%AD%98%E5%88%B0%20PickNest.shortcut', '换了地方部署也对');
-  for (const odd of ['file:///Users/x/pick-nest/index.html#/settings/share', '', null, 'not a url', 'blob:https://x/y']) assert.equal(shortcutFileUrl(odd), FILE, '算不出来：照部署的地址');
-  assert.equal(APP_HOME + encodeURI(SHORTCUT_FILE), FILE);
-  const link = shortcutInstallUrl(FILE);
-  assert.equal(link, 'shortcuts://import-shortcut?url=https%3A%2F%2Fchizhangrit.github.io%2Fpick-nest%2Fshortcut%2F%25E5%25AD%2598%25E5%2588%25B0%2520PickNest.shortcut&name=%E5%AD%98%E5%88%B0%20PickNest');
-  const q = new URL(link).searchParams;
-  assert.deepEqual([q.get('url'), q.get('name')], [FILE, '存到 PickNest'], '「快捷指令」App 解一次：正好是文件的网址和名字');
+  // 「快捷指令」App 的导入只收 iCloud 的链接（网站上的文件：「The shortcut URL provided was invalid」）
+  assert.match(SHORTCUT_URL, /^https:\/\/www\.icloud\.com\/shortcuts\/[0-9a-f]{32}$/);
+  assert.equal(SHORTCUT_NAME, '存到 PickNest');
 });
