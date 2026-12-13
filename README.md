@@ -512,6 +512,8 @@ python3 -m http.server 8792 --bind 127.0.0.1
 
 营养数据表（`src/data/nutrition.js`）是生成的，不要手改：改 `tools/nutrition-map.mjs`，再运行 `node tools/build-nutrition.mjs <SR Legacy CSV 的目录>`（见上面「营养数据」；下载的 CSV 只当数据读，放在仓库外面），然后 `prepare-release`。
 
+「存到 PickNest」捷径（`shortcut/存到 PickNest.shortcut`，已签名）由 `python3 -I tools/build-shortcut.py 输出.shortcut` 生成（里面没有任何令牌：设定码是安装时的导入问题，填进第一个「文本」）；签名只能在登录了 iCloud 的 Mac 的「终端」里做（开发用的沙盒里不行）：`shortcuts sign --mode anyone --input 输出.shortcut --output "shortcut/存到 PickNest.shortcut"`。改了捷径里的问句，`core/inbox.js` 的 `SHORTCUT_QUESTION` 要跟着改；改了上传的文件名或设定码的格式，收件匣的解析（`core/sync.js` 的 `INBOX_ID_SRC`）、设置页的「复制设定码」要一起改。
+
 改了图标（`icons/icon.svg`）后运行 `swift tools/render-icons.swift` 重新生成 PNG（只用 macOS 自带的 AppKit），再运行上面的 `prepare-release`。
 
 App 图标和 House Ledger、Virtual Bookshelf、Babble 使用同一套风格：渐变色底、圆润的大图形和奶油白主色。PickNest 用绿色渐变，巢里放着苹果和鸡蛋；SVG 是原稿，180 / 192 / 512px 和 maskable PNG 从它生成。更换图标时同步更新 `index.html` 和两份 manifest 的图标 URL 版本参数，方便系统重新读取。
