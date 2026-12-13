@@ -79,13 +79,14 @@ export function sharePage(main, params, ctx) {
   const install = () => h('section.set-sec.shr-sec', null, h('h2.group-h', null, t('share.setupH')),
     h('div.card.shr-install-card', null,
       h('ol.shr-install', null,
+        // 先加捷径、再复制设置码：设置码第一次分享时才贴（从 iCloud 链接加的捷径不带安装时的问题），复制了马上就去分享，剪贴板不会先被别的盖掉
         step(1, [
-          h('button.btn.primary.block.shr-big', { type: 'button', dataset: { fid: 'shr-copy-cfg' }, onclick: copyConfig }, icon('copy'), h('span', null, t('share.copyCfg'))),
-          h('p.small.shr-warn', null, t('share.cfgWarn', { repo }))]),
-        step(2, [
           // iCloud 的链接：「快捷指令」App 接过去显示「添加快捷指令」（新的一页：主屏幕 App 里就地打开回不来）
           h('a.btn.primary.block.shr-big', { href: SHORTCUT_URL, target: '_blank', rel: 'noopener', dataset: { fid: 'shr-install' } }, icon('plus'), h('span', null, t('share.install'))),
           h('button.link-btn.shr-fallback', { type: 'button', dataset: { fid: 'shr-copy-link' }, onclick: copyLink }, t('share.fallback'))]),
+        step(2, [
+          h('button.btn.primary.block.shr-big', { type: 'button', dataset: { fid: 'shr-copy-cfg' }, onclick: copyConfig }, icon('copy'), h('span', null, t('share.copyCfg'))),
+          h('p.small.shr-warn', null, t('share.cfgWarn', { repo }))]),
         step(3, [
           h('p.shr-step-text', null, t('share.step3')),
           // 捷径里写的那一句，照原样（繁體字，不经过 t()）：看到的和这里的一样才认得出

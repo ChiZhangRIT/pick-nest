@@ -600,7 +600,7 @@ iOS 不让主屏幕上的网页 App 出现在分享表单里（没有 Web Share 
   - 删不掉：留在 `inboxGone` 里（照样不列）。断网、请求太多、被打断的（`temporary`、`aborted`）下一轮同步成功以后（`afterSync`，没人看收件匣也删）再删；别的（令牌没权限、GitHub 说不行）隔一阵再试：1 分钟、2 分钟、4 分钟……最多一天（只记在内存里，下次打开 App 从头算），不在每一轮都白发一遍。还没列过的先列一次（要知道文件和 sha）。列的时候仓库里已经没有的（删好了、别的设备删的）从 `inboxGone` 里拿掉。一轮同步以后先删、再列（一起跑的话，删之前发出去、删好以后才回来的列表会把刚删的又列出来）；这次打开期间删好了的，晚回来的列表里有也不列
   - `inboxGone = { repo, ids }`：记着是哪个仓库的。换了同步仓库，上一个仓库没删成的就不要了（那边的文件留着，不会拿新仓库去删）
 - **捷径**（现成的，2026-12-12 用户定的：不让用户自己做、不让用户改动作、变量、网址、JSON、头部；用户要做的最多是点安装、贴一次设置码、答应系统的权限）：
-  - **设置码**（`shortcutConfig(cfg)`）：正好是 `{"app":"picknest","repo":"<owner/repo>","token":"<同步的令牌>"}`（`JSON.stringify` 的键序、没有空格；同步设置里别的东西不带）。设置页点「复制设置码」时读 `ctx.local.sync` 现在的那一份，只进剪贴板、不显示。装的时候捷径问一句（`SHORTCUT_QUESTION`：「貼上 PickNest「設定 → 分享到 PickNest」裡複製的設定碼」），用「从输入中获取字典」取 `repo`、`token`，存进那台 iPhone 上的捷径里
+  - **设置码**（`shortcutConfig(cfg)`）：正好是 `{"app":"picknest","repo":"<owner/repo>","token":"<同步的令牌>"}`（`JSON.stringify` 的键序、没有空格；同步设置里别的东西不带）。设置页点「复制设置码」时读 `ctx.local.sync` 现在的那一份，只进剪贴板、不显示。第一次分享时捷径问一句（「要求输入」，`SHORTCUT_QUESTION`：「第一次使用「存到 PickNest」：到 PickNest「設定 → 分享到 PickNest」點「複製設定碼」，再貼到這裡。」），用「从输入中获取字典」取 `repo`、`token`，整段存进用户 iCloud 云盘「快捷指令」文件夹的 `PickNest/setup.txt`（以后每次先读它；GitHub 不收时删掉它，下次重新问）。不用「导入问题」：从 iCloud 链接加的捷径不带它（2026-12-12 在 iPhone 上试过：装的时候没问）
   - **公开的捷径文件里没有令牌**（谁都能下载它）：令牌只经过设置码、在用户自己的设备上进捷径
   - **安装链接**：`SHORTCUT_URL`（iCloud 上的公开链接，`https://www.icloud.com/shortcuts/<id>`），新的一页打开；没反应时「复制链接」贴到 Safari。2026-12-12 试过放在这个网站上的文件：`shortcuts://import-shortcut?url=` 报「The shortcut URL provided was invalid」，主屏幕 App 里直接打开文件是一页空白，所以不用
   - 捷径做的：分享的东西整个当文字传 `.txt`；没有链接时每张图缩小、转 JPEG、传 `-<n>.jpg`；每次上传后查有没有存上，没存上弹出「沒存上 PickNest」和 GitHub 的 `message`、停下；都存上了通知「已存到收件匣」。第一次用时 iOS 问能不能连 api.github.com（「永遠允許」/「始终允许」/ Always Allow）、能不能发通知

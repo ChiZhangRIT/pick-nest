@@ -316,7 +316,7 @@ test('收件箱「删除」：马上不列、提示条上能撤销（撤销了�
   } finally { env.done(); }
 });
 
-const INSTALL = 'https://www.icloud.com/shortcuts/37e51ddcc31e414594eb629dbf7a515b';
+const INSTALL = 'https://www.icloud.com/shortcuts/8d100049d58941d3af038f333f9e52a1';
 /** 页面上所有的字、属性、dataset、输入框的值（查令牌有没有出现在 DOM 里） */
 const everywhere = (el) => [el.textContent, JSON.stringify(el.attrs), JSON.stringify(el.dataset), el.value || '', ...el.children.flatMap(everywhere)];
 
@@ -335,11 +335,11 @@ test('设置 → 分享到 PickNest（开着同步）：三步——复制设置
     assert.equal(copy.tag, 'button');
     assert.ok(cls(copy, 'block') && cls(copy, 'shr-big'), '铺满一行的大按钮');
     assert.equal(text(copy), '复制设置码');
-    assert.equal(text(byCls(steps[0], 'shr-warn')), '设置码里有你的同步令牌（仓库是 me/data）：只粘贴进快捷指令，不要发给别人，也不要截图。');
+    assert.equal(text(byCls(steps[1], 'shr-warn')), '设置码里有你的同步令牌（仓库是 me/data）：只粘贴进快捷指令，不要发给别人，也不要截图。');
     await copy.click(); await settle();
     assert.deepEqual(env.copied, ['{"app":"picknest","repo":"me/data","token":"github_pat_test"}']);
     assert.deepEqual(JSON.parse(env.copied[0]), { app: 'picknest', repo: 'me/data', token: TOKEN });
-    assert.equal(env.toasts.at(-1).msg, '已复制设置码。接着点「添加快捷指令」。');
+    assert.equal(env.toasts.at(-1).msg, '已复制设置码。接着在小红书或 Safari 里分享一次，快捷指令问的时候粘贴。');
     state.setLocal({ sync: { ...state.getLocal().sync, repo: 'someone/pick-nest-data' } });
     await copy.click(); await settle();
     assert.equal(env.copied.at(-1), '{"app":"picknest","repo":"someone/pick-nest-data","token":"github_pat_test"}', '这一页开着时换了仓库、令牌：复制的是现在的');
@@ -356,12 +356,14 @@ test('设置 → 分享到 PickNest（开着同步）：三步——复制设置
     assert.equal(env.copied.at(-1), INSTALL);
     assert.equal(env.toasts.at(-1).msg, '已复制链接：粘贴到 Safari 的地址栏里打开。');
     // ③ 粘贴：捷径问的那一句照原样（繁体字）写出来；第一次用时 iOS 问的两句
-    assert.ok(text(steps[2]).includes('貼上 PickNest「設定 → 分享到 PickNest」裡複製的設定碼'));
-    assert.ok(text(steps[2]).includes('长按输入框、点「粘贴」刚才复制的设置码 → 点「添加快捷指令」'));
-    assert.ok(text(steps[2]).includes('api.github.com：选「始终允许」') && text(steps[2]).includes('发送通知：选「允许」'));
-    assert.ok(text(main).includes('换了同步的令牌、或者令牌到期了：回这里重新复制设置码'));
+    assert.ok(text(steps[2]).includes('第一次使用「存到 PickNest」：到 PickNest「設定 → 分享到 PickNest」點「複製設定碼」，再貼到這裡。'), '第一次分享时问的那一句照原样');
+    assert.ok(fid(steps[0], 'shr-install') && fid(steps[1], 'shr-copy-cfg'), '先加捷径、再复制设置码（复制了马上去分享）');
+    assert.ok(text(steps[2]).includes('长按输入框、点「粘贴」刚才复制的设置码 → 点「完成」。以后分享就不再问'));
+    assert.ok(text(steps[2]).includes('「快捷指令」文件夹里的文件（存设置码）→「允许」'));
+    assert.ok(text(steps[2]).includes('api.github.com →「始终允许」') && text(steps[2]).includes('发送通知 →「允许」'));
+    assert.ok(text(main).includes('换了同步的令牌、或者令牌到期了：GitHub 不收时快捷指令会说原因、清掉存着的设置码'));
     assert.ok(text(main).includes('试一下') && text(main).includes('点「检查收件箱」'));
-    assert.ok(text(main).includes('快捷指令里存着你的同步令牌') && text(main).includes('Revoke') && text(main).includes('iCloud 上的快捷指令里没有令牌'));
+    assert.ok(text(main).includes('PickNest/setup.txt 里，里面有你的同步令牌') && text(main).includes('Revoke') && text(main).includes('iCloud 上的快捷指令里没有令牌'));
     // 没有手动做捷径的那些了
     for (const gone of ['yyyyMMdd', '格式化', 'Authorization', 'Bearer', 'Base64', '获取URL内容', 'application/vnd.github', 'Generate new token', '第 6 步']) assert.ok(!text(main).includes(gone), gone);
     assert.equal(allCls(main, 'shr-copy').length, 0);
@@ -409,9 +411,9 @@ test('三种语言：设置码、安装、iOS 按钮的叫法照那种语言的 
   const env = setup();
   try {
     const want = {
-      'zh-Hans': ['复制设置码', '添加快捷指令', '设置快捷指令', '始终允许', '没有反应？复制链接', '多设备同步', '编辑操作…'],
-      'zh-Hant-TW': ['複製設定碼', '加入捷徑', '設定捷徑', '永遠允許', '沒有反應？複製連結', '儲存庫', '權杖', '編輯動作⋯', '貼上設定碼'],
-      en: ['Copy setup code', 'Add Shortcut', 'Set Up Shortcut', 'Always Allow', 'Nothing happened? Copy the link', 'Edit Actions…', '存到 PickNest'] };
+      'zh-Hans': ['复制设置码', '添加快捷指令', '始终允许', '没有反应？复制链接', '多设备同步', '编辑操作…'],
+      'zh-Hant-TW': ['複製設定碼', '加入捷徑', '永遠允許', '沒有反應？複製連結', '儲存庫', '權杖', '編輯動作⋯', '貼上設定碼'],
+      en: ['Copy setup code', 'Add Shortcut', 'Always Allow', 'Nothing happened? Copy the link', 'Edit Actions…', '存到 PickNest'] };
     const not = { 'zh-Hans': ['捷徑'], 'zh-Hant-TW': ['快捷指令', '令牌', '仓库', '設置碼', '恢復', '儲存庫和令牌'], en: ['Save to PickNest'] };
     for (const [lang, words] of Object.entries(want)) {
       setLang(lang);
@@ -421,7 +423,7 @@ test('三种语言：设置码、安装、iOS 按钮的叫法照那种语言的 
       for (const w of words) assert.ok(all_.includes(w), `${lang}：${w}`);
       for (const w of not[lang]) assert.ok(!all_.includes(w), `${lang} 不该有：${w}`);
       const quote = byCls(main, 'shr-quote');
-      assert.deepEqual([text(quote), quote.attrs.lang], ['貼上 PickNest「設定 → 分享到 PickNest」裡複製的設定碼', 'zh-Hant-TW'], lang + '：捷径问的那一句照原样');
+      assert.deepEqual([text(quote), quote.attrs.lang], ['第一次使用「存到 PickNest」：到 PickNest「設定 → 分享到 PickNest」點「複製設定碼」，再貼到這裡。', 'zh-Hant-TW'], lang + '：捷径问的那一句照原样');
       assert.equal(fid(main, 'shr-install').attrs.href, INSTALL, '捷径的名字三种语言都是「存到 PickNest」');
       assert.ok(!everywhere(main).join('\n').includes(TOKEN));
       await fid(main, 'shr-copy-cfg').click(); await settle();
