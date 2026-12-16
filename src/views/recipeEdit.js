@@ -38,6 +38,9 @@
 //   第 24 步：视频导入抽出来的画面和截图在同一排，一样能挑一张当成品图（一样自动裁成 4:3）
 // 第 23 步：从收件匣导入的，草稿的 ai 里还记着那一则分享的 id（share）：点「保存」存好了才让收件匣删掉它（ctx.inbox.drop；没网的话记在本机，下次同步再删），
 //   「取消」、放弃了它就还在收件匣里。记在草稿里：App 在后台被关掉、下次接着改再保存，照样删
+// 2026-12-15：在这里直接改了一样食材的名字（同一行，「火龙果」改成「红龙果」），存好以后别的食谱里也没有旧名字、旧名字又记着东西的，
+//   问「把「火龙果」的设置带到「红龙果」，并设成别名？」（core/ingredients.js 的 renamedInSave 挑、ui/ingredientSheet.js 的 askAlias 问）：
+//   和「设置 → 食材」的「在食谱里改名」一样，设置跟到新名字上、以后清单上写旧名字也算成新的；「不用」什么也不改（也可能是换了一样食材）
 import { h, icon, keepUnderFinger } from '../ui/dom.js';
 import { t } from '../i18n.js';
 import { field, showErr, onEnter } from '../ui/form.js';
@@ -57,6 +60,8 @@ import { pasteSheet } from '../ui/pasteIngredients.js';
 import { nameSheet } from '../ui/nameSheet.js';
 import { estimateRecipe, usableEstimate } from '../core/estimate.js';
 import { estimateSheet, estimateText } from '../ui/estimateSheet.js';
+import { askAlias } from '../ui/ingredientSheet.js';
+import { renamedInSave } from '../core/ingredients.js';
 import { nowrapParts } from '../ui/logSheet.js';
 
 export const DRAFT_PREFIX = 'picknest.draft.recipe.';
@@ -121,6 +126,15 @@ function draftPhotos(storage) {
   } catch (e) { /* 读不出来的草稿不算 */ }
   return out;
 }
+
+/** 后退换页最多等多久（没有上一页时 ctx.back 马上就换了，没有 popstate） */
+const LAND_MS = 300;
+/** 等后退换好页：popstate（app 先收到、先画好），最多 LAND_MS */
+const landed = () => new Promise(resolve => {
+  const done = () => { clearTimeout(timer); window.removeEventListener('popstate', done); resolve(undefined); };
+  const timer = setTimeout(done, LAND_MS);
+  window.addEventListener('popstate', done);
+});
 
 /** @param {{ storage?: any, encodePhoto?: typeof encodePhoto, photoKit?: typeof canvasKit }} [deps]  测试用：假的 localStorage、假的图片压缩（不用浏览器解码）、假的 canvas（编辑成品图、自动裁成 4:3） */
 export function render(main, params, ctx, deps = {}) {
@@ -685,8 +699,12 @@ export function render(main, params, ctx, deps = {}) {
       target = null;
     }
     // 「加一样」写的那几行这时按类别放好（place）：写着的时候没挪，免得点空
+    const prev = target ? liveRecipe(ctx.state, target) : null;
     const res = ctx.mutate(s => saveRecipe(s, target, { ...w, place: [...fresh] }, Date.now()));
     if (!res.ok) { if (res.errors.recipe) ctx.toast(t(res.errors.recipe)); return; }
+    // 直接在这里改了名字的食材（「火龙果」改成「红龙果」），别的食谱里也没有旧名字了：存好、换了页以后问要不要把设置带过去、设成别名
+    const saved = liveRecipe(ctx.state, res.id);
+    const asks = prev && saved ? renamedInSave(ctx.state, prev.ings, saved.ings) : [];
     done = true;
     dropDraft();
     sweep();                            // 换掉了的、加了又删掉的（存好的那张有食谱用着，不删）
@@ -696,6 +714,11 @@ export function render(main, params, ctx, deps = {}) {
     ctx.guard(null);
     if (!target) ctx.navigate('/r/' + encodeURIComponent(res.id), { replace: true });
     else ctx.back(backTo);
+    if (!asks.length) return;
+    // 等换好页再一样一样问（确认框在食谱页上面）：后退是 history.back，晚一点才换页——先开了确认框的话，关上时焦点回到已经不在的
+    // 「保存」上，落到 <body>（键盘、读屏的人回到最上面）
+    await landed();
+    for (const a of asks) await askAlias(ctx, a.alias, a.to, { edit: true });
   }
   async function cancel() {
     if (dirty() && !done && !(await ctx.confirm({ message: t('item.discardQ'), cancelLabel: t('common.keepEditing'), confirmLabel: t('item.discard'), danger: true }))) return;

@@ -73,6 +73,9 @@ export const STRINGS = {
     'ing.renDup': '{recipes}里已经有「{name}」，换了以后会有两行。', 'ing.renDupN': '{n} 道食谱里已经有「{name}」，换了以后会有两行。', 'ing.renDupName': '「{name}」',
     'ing.renCarry': '「{name}」的{parts}会带到「{to}」上。',
     'ing.renAliasLead': '设成别名以后，清单上写「{alias}」也算成「{into}」，分类、商店都用「{into}」的。', 'ing.renAliasNo': '不用',
+    // 编辑页直接改了名字、存好以后问
+    'ing.editAliasQ': '把「{alias}」的设置带到「{into}」，并设成别名？',
+    'ing.editAliasLead': '食谱里已经没有「{alias}」了。设成别名以后，清单上写「{alias}」也算成「{into}」，分类、商店都用「{into}」的。',
   },
 
   'zh-Hant-TW': {
@@ -138,6 +141,8 @@ export const STRINGS = {
     'ing.renDup': '{recipes}裡已經有「{name}」，換了以後會有兩行。', 'ing.renDupN': '{n} 道食譜裡已經有「{name}」，換了以後會有兩行。', 'ing.renDupName': '「{name}」',
     'ing.renCarry': '「{name}」的{parts}會帶到「{to}」上。',
     'ing.renAliasLead': '設成別名以後，清單上寫「{alias}」也算成「{into}」，分類、商店都用「{into}」的。', 'ing.renAliasNo': '不用',
+    'ing.editAliasQ': '把「{alias}」的設定帶到「{into}」，並設成別名？',
+    'ing.editAliasLead': '食譜裡已經沒有「{alias}」了。設成別名以後，清單上寫「{alias}」也算成「{into}」，分類、商店都用「{into}」的。',
   },
 
   en: {
@@ -206,5 +211,7 @@ export const STRINGS = {
     'ing.renDupName': '“{name}”',
     'ing.renCarry': 'The {parts} of “{name}” will move to “{to}”.',
     'ing.renAliasLead': 'Then “{alias}” on your lists counts as “{into}” too, with the category and store of “{into}”.', 'ing.renAliasNo': 'Keep Separate',
+    'ing.editAliasQ': 'Move the settings of “{alias}” to “{into}” and make it another name for it?',
+    'ing.editAliasLead': 'No recipe uses “{alias}” anymore. After this, “{alias}” on your lists counts as “{into}” too, with the category and store of “{into}”.',
   },
 };

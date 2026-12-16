@@ -10,8 +10,8 @@ import * as state from '../src/core/state.js';
 import { deletedRecord, itemId, normalizeRecord, hash64, normName, canon } from '../src/core/store.js';
 import { saveRecipe, addRecipeToList, liveRecipe, tagId, isTagHidden, tagChoices, customTags } from '../src/core/recipes.js';
 import { addFromInput, totalLabel } from '../src/core/items.js';
-import { setStaple, isStaple } from '../src/core/memory.js';
-import { aliasInto } from '../src/core/ingredients.js';
+import { setStaple, isStaple, canonicalKey, memoryOf, isAliasName } from '../src/core/memory.js';
+import { aliasInto, setIngredientCategory } from '../src/core/ingredients.js';
 import { itemSheet } from '../src/ui/itemEditor.js';
 import { deletedFid } from '../src/ui/tagSheet.js';
 import { setLang, t } from '../src/i18n.js';
@@ -479,6 +479,57 @@ test('编辑食谱：改了没保存——「取消」先问（焦点给继续�
     assert.equal(liveRecipe(S(), id).name, '红烧肉 2');
     assert.equal(env.navs.at(-1), 'back:/r/' + id);
     assert.equal(liveRecipe(S(), id).ings.length, 5, '食材原样');
+  } finally { env.done(); }
+});
+
+test('编辑食谱：直接把一样食材改了名字（「火龍果」→「紅龍果」）、别的食谱里也没有旧名字了，存好回到食谱页以后问要不要把设置带过去、设成别名；「不用」什么也不改', async () => {
+  let ids = {};
+  const seed = (s) => {
+    ids = seedRecipes(s);
+    ids.wb = saveRecipe(s, null, { name: '芥末蝦球', servings: '2', ings: [{ name: '蝦仁', qty: '300', unit: 'g' }, { name: '火龍果' }] }, now()).id;
+    setIngredientCategory(s, '火龍果', 'c_produce', now());
+    addFromInput(s, L, '火龍果', now());
+    return ids;
+  };
+  for (const answer of [true, false]) {
+    const env = setup({ seed });
+    env.answer = answer;
+    try {
+      const main = env.mount(editView, { name: 'recipeEdit', id: ids.wb });
+      const row = allCls(main, 're-row').find(r => byCls(r, 're-name').value === '火龍果');
+      await type(byCls(row, 're-name'), '紅龍果');
+      fid(main, 're-save').click();
+      await settle();
+      assert.equal(env.navs.at(-1), 'back:/r/' + ids.wb, '先回到食谱页');
+      assert.equal(env.confirms.length, 0, '等换好页（popstate）再问');
+      await window.fire('popstate');
+      await settle();
+      const q = env.confirms.at(-1);
+      assert.deepEqual([q.title, q.message, q.confirmLabel, q.cancelLabel, q.danger],
+        ['把「火龍果」的设置带到「紅龍果」，并设成别名？', '食谱里已经没有「火龍果」了。设成别名以后，清单上写「火龍果」也算成「紅龍果」，分类、商店都用「紅龍果」的。分类会从「火龍果」并进「紅龍果」。',
+          '设成别名', '不用', undefined]);
+      if (answer) {
+        assert.deepEqual([canonicalKey(S(), '火龍果'), memoryOf(S(), '紅龍果').categoryId], [canonicalKey(S(), '紅龍果'), 'c_produce']);
+        assert.equal(state.peekUndo(), '「火龍果」成了「紅龍果」的别名', '能撤销');
+      } else {
+        assert.equal(isAliasName(S(), '火龍果'), false);
+        assert.deepEqual([memoryOf(S(), '火龍果').categoryId, memoryOf(S(), '紅龍果')], ['c_produce', null], '设置还在旧名字上');
+      }
+    } finally { env.done(); }
+  }
+  // 只改了别的（几人份）、改的是没记过东西的（洋葱 → 红葱头，别的食谱里也没有洋葱）：不问
+  const env = setup({ seed });
+  try {
+    let main = env.mount(editView, { name: 'recipeEdit', id: ids.wb });
+    await type(fid(main, 're-sv'), '3');
+    fid(main, 're-save').click();
+    await settle();
+    main = env.mount(editView, { name: 'recipeEdit', id: ids.hsr });
+    const row = allCls(main, 're-row').find(r => byCls(r, 're-name').value === '洋葱');
+    await type(byCls(row, 're-name'), '红葱头');
+    fid(main, 're-save').click();
+    await settle();
+    assert.equal(env.confirms.length, 0);
   } finally { env.done(); }
 });
 

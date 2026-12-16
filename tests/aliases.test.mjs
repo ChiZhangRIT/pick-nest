@@ -10,7 +10,7 @@ import { ensureSeeds, blankState, normalizeRecord, normalizeState, mergeStates, 
 import { canonicalKey, canonicalName, isAliasName, aliasWalk, ALIAS_HOPS, memoryOf, memoryId, isStaple, setStaple, recordUse, categoryChoice, storeChoice,
   suggestions } from '../src/core/memory.js';
 import { ingredientIndex, ingredientRow, aliasInto, aliasPreview, unalias, aliasesOf, aliasInfo, setIngredientCategory, setIngredientStore, forgetIngredient,
-  forgetPreview, renameIngredient, renamePreview, recipeSpellings } from '../src/core/ingredients.js';
+  forgetPreview, renameIngredient, renamePreview, recipeSpellings, renamedInSave } from '../src/core/ingredients.js';
 import { addFromInput, setStatus, editItem, defaultsFor, liveList, totalLabel } from '../src/core/items.js';
 import { saveRecipe, ingredientGroup, recipeLines, addRecipeToList, recipesUsing } from '../src/core/recipes.js';
 import { addEntry, editEntry, deleteEntry, planLines, generateList, planSource } from '../src/core/plan.js';
@@ -684,4 +684,30 @@ test('recipeSpellings：一样食材在食谱里的几种写法（带说明的�
   assert.deepEqual(recipeSpellings(s, '莲藕'), recipeSpellings(s, '藕'), '别名打开的也是那一样的');
   assert.deepEqual(recipeSpellings(s, '海盐'), []);
   assert.deepEqual(recipeSpellings(s, ''), []);
+});
+
+test('renamedInSave（编辑页直接改了名字）：同一行换成了别的一样、别的食谱也没有旧名字、旧名字记着东西的才问；只换写法、换了一行、别处还用着、什么也没记过的不问', () => {
+  const s = seeded();
+  const r = saveRecipe(s, null, { name: '芥末虾球', ings: [{ name: '虾仁' }, { name: '火龙果' }, { name: '美乃滋' }, { name: '香芹' }] }, now()).recipe;
+  setIngredientCategory(s, '火龙果', 'c_produce', now());
+  addFromInput(s, L, '美乃滋', now());
+  const before = structuredClone(r.ings);
+  const k = (name) => before.find(g => g.name === name).key;
+  // 火龙果 → 红龙果、美乃滋 → 蛋黄酱（同一行）；香芹 → 芹菜（什么也没记过）；虾仁删掉、加了一行新的
+  saveRecipe(s, r.id, { name: '芥末虾球', ings: [{ key: k('火龙果'), name: '红龙果' }, { key: k('美乃滋'), name: '蛋黄酱' }, { key: k('香芹'), name: '芹菜' }, { key: 'g_9', name: '虾球' }] }, now());
+  const after = s.data.recipes[r.id].ings;
+  assert.deepEqual(renamedInSave(s, before, after), [{ alias: '火龙果', to: '红龙果' }, { alias: '美乃滋', to: '蛋黄酱' }]);
+  // 别的食谱里还写着旧名字：不问那一样
+  saveRecipe(s, null, { name: '沙拉', ings: [{ name: '美乃滋（低脂）' }] }, now());
+  assert.deepEqual(renamedInSave(s, before, after), [{ alias: '火龙果', to: '红龙果' }]);
+  // 只换写法（简繁、带说明的写法）、改成了已经是同一样的别名：不问
+  const t = seeded();
+  const r2 = saveRecipe(t, null, { name: 'x', ings: [{ name: '火龙果' }, { name: '莲藕' }] }, now()).recipe;
+  setStaple(t, '火龙果', true, now());
+  setStaple(t, '莲藕', true, now());
+  aliasInto(t, '藕', '莲藕', now());
+  const b2 = structuredClone(r2.ings);
+  saveRecipe(t, r2.id, { name: 'x', ings: [{ key: b2[0].key, name: '火龍果（去皮）' }, { key: b2[1].key, name: '藕' }] }, now());
+  assert.deepEqual(renamedInSave(t, b2, t.data.recipes[r2.id].ings), []);
+  assert.deepEqual(renamedInSave(t, [], []), []);
 });

@@ -7,6 +7,7 @@
 //   拿掉（unalias：独立的一样、什么设置也没有）、一样的别名（aliasesOf）、写的名字是不是别名（aliasInfo）。别名不另成一行，列在那一样的一行里（row.aliases）。
 // 2026-12-15 的在食谱里改名（以前是「食谱」页的「食材替换」）：几种写法（recipeSpellings）、改名（renameIngredient：食谱里的字 + 设置带到新名字上，
 //   和设别名共用 planCarry / applyCarry）、打字时说会带过去什么（renamePreview）。
+//   编辑页直接改了名字的：存好以后问要不要把旧的设成新的别名（renamedInSave 挑出要问的）。
 // 不是新的集合：设置在 memory（分类、常备品、指定的商店、买过的次数）和 foods 的 kind 'ingredient'（营养、一个多重）里，两条用同一个键（docs/DATA_MODEL.md「食材」）。
 // 写法和 items.js 一样：直接改传进来的 state（页面在 ctx.mutate 里调用，撤销靠提示条），记录经过 writeRecord / deletedRecord。
 import { normName, live, writeRecord, deletedRecord } from './store.js';
@@ -595,6 +596,31 @@ export function renameIngredient(state, from, to, now = Date.now()) {
   const p = planCarry(state, fromKey, to, { purchases: false, convert: false });
   applyCarry(state, p, to, now, used ? 'none' : 'moved');
   return { ...out, moved: p.moved, kept: p.kept, alias: used ? null : oldName };
+}
+
+/**
+ * 编辑页存了以后要问的（直接在编辑页把「火龙果」改成「红龙果」：改的只是字，设置还在旧名字上）：这次保存里改了名字的食材——同一行（key 一样）、
+ * 写的名字换成了别的一样（canonicalKey 不一样；只换写法的不算），旧的那一样已经没有食谱用、又记着东西（ingredientRow 的 own：设置、加进过清单；
+ * 或者清单上还有）。不记着什么的（打错了字马上改掉的）不问：设成别名也用不上。[{ alias：旧的那一样的名字（headName）, to：新写的名字 }]，
+ * 一样只问一次，按食谱里的先后。before / after：存以前、存好的食材；state 是存好以后的
+ * @param {State} state @param {unknown} before @param {unknown} after @returns {{ alias: string, to: string }[]}
+ */
+export function renamedInSave(state, before, after) {
+  const was = new Map((Array.isArray(before) ? before : []).map((/** @type {any} */ g) => [g && g.key, str(g && g.name).trim()]));
+  /** @type {{ alias: string, to: string }[]} */
+  const out = [];
+  const seen = new Set();
+  for (const g of Array.isArray(after) ? after : []) {
+    const from = was.get(g && g.key), to = str(g && g.name).trim();
+    if (!from || !to || normName(from) === normName(to)) continue;
+    const fk = canonicalKey(state, from);
+    if (!fk || seen.has(fk) || fk === canonicalKey(state, to)) continue;
+    seen.add(fk);
+    if (live(state, 'recipes').some(r => Array.isArray(r.ings) && r.ings.some((/** @type {any} */ x) => canonicalKey(state, x && x.name) === fk))) continue;
+    const row = ingredientRow(state, from);
+    if (row && (row.own || row.items > 0)) out.push({ alias: headName(state, from), to });
+  }
+  return out;
 }
 
 export { canonicalKey, canonicalName };

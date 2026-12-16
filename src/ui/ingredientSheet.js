@@ -59,6 +59,26 @@ function aliasWords(p, an, inn, lang) {
 }
 
 /**
+ * 问一句要不要把 alias（食谱里已经没有了的旧名字）设成 to 的别名——以后清单上写它也算成 to 那一样；答应了就设（aliasInto：设置并过去，一次 ctx.mutate、
+ * 提示条能撤销），「不用」什么也不改。说法和「加别名」的确认框一样（aliasWords），前面先说设上以后怎样。
+ * 面板里「在食谱里改名」以后问（设置已经带过去了：「把「生抽」设成「酱油」的别名？」）；edit：编辑页直接改了名字、存好以后问（设置还在旧名字上：
+ * 「把「火龙果」的设置带到「红龙果」，并设成别名？」，views/recipeEdit.js 用 core/ingredients.js 的 renamedInSave 挑出要问的）。返回 Promise<boolean>：设了没有
+ * @param {any} ctx @param {string} alias @param {string} to @param {{ edit?: boolean }} [opts]
+ */
+export async function askAlias(ctx, alias, to, { edit = false } = {}) {
+  const lang = ctx.lang(), into = headName(ctx.state, to);
+  const p = aliasPreview(ctx.state, alias, to);
+  if (!p.ok || !p.changed) return false;
+  const w = aliasWords(p, alias, into, lang);
+  const message = [t(edit ? 'ing.editAliasLead' : 'ing.renAliasLead', { alias, into }), w.message].filter(Boolean).join(lang === 'en' ? ' ' : '');
+  const title = t(edit ? 'ing.editAliasQ' : 'ing.aliasQ', { alias, into });
+  if (!(await ctx.confirm({ title, message, confirmLabel: t('ing.aliasGo'), cancelLabel: t('ing.renAliasNo'), ...(w.danger ? { danger: true } : {}) }))) return false;
+  const label = t('ing.aliasSet', { alias, into }) + (p.items ? t('ing.moved', { n: p.items }) : '');
+  ctx.mutate(x => aliasInto(x, alias, to, Date.now()), { undoLabel: label });
+  return true;
+}
+
+/**
  * ingredientSheet(ctx, 写的名字, { onChange, onClose, merge })：打开面板。onChange：自己改了数据以后（打开它的面板要跟着重画时给，比如估算的明细）。
  * onClose：关上以后——打开它的那个按钮多半在改的时候跟着重画、换掉了（「食材」页那一行挪到了别的组），浏览器把焦点还给不在了的按钮
  * 就落到 <body> 上，键盘、读屏的人回到页面最上面；打开的地方在这里把焦点放回同一个 data-fid 的新按钮。
@@ -241,21 +261,8 @@ export function ingredientSheet(ctx, written, { onChange = null, onClose = null,
       if (res.alias) offerAlias(res.alias, to);
     } });
   }
-  /**
-   * 改名以后问一句：旧的那一样（食谱里已经没有了）设成新名字的别名？——以后清单上写它也算成新的那一样。「不用」什么也不改。
-   * 说法和「加别名」的确认框一样（aliasWords），前面先说设上以后怎样 @param {string} alias @param {string} to
-   */
-  async function offerAlias(alias, to) {
-    const into = headName(ctx.state, to);
-    const p = aliasPreview(ctx.state, alias, to);
-    if (!p.ok || !p.changed) return;
-    const w = aliasWords(p, alias, into, lang);
-    const message = [t('ing.renAliasLead', { alias, into }), w.message].filter(Boolean).join(lang === 'en' ? ' ' : '');
-    if (!(await ctx.confirm({ title: t('ing.aliasQ', { alias, into }), message, confirmLabel: t('ing.aliasGo'), cancelLabel: t('ing.renAliasNo'), ...(w.danger ? { danger: true } : {}) }))) return;
-    const label = t('ing.aliasSet', { alias, into }) + (p.items ? t('ing.moved', { n: p.items }) : '');
-    ctx.mutate(x => aliasInto(x, alias, to, Date.now()), { undoLabel: label });
-    changed();
-  }
+  /** 改名以后问一句要不要把旧的那一样设成新名字的别名（askAlias），设了面板跟着重画 @param {string} alias @param {string} to */
+  async function offerAlias(alias, to) { if (await askAlias(ctx, alias, to)) changed(); }
   function setStore(v) {
     const name = nameOf(), id = v === 'auto' ? null : v;
     const label = id ? t('ing.storeSet', { name, store: storeName(ctx.state, id) }) : t('ing.storeAutoSet', { name });
