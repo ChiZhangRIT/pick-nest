@@ -2,14 +2,15 @@
 // 整理（normalizeMemory）、设上（aliasInto：设置搬过去、into 设了的照它的、次数相加、foods、别名的别名改指、会成循环的不让）、拿掉（unalias）、
 // 写到 canonical、查法都走 canonical、「食材」的列表、忘掉、加到清单（食谱页、生成购物清单、改人数、换食谱、删菜、设别名以前就在清单上的、撤销）、
 // 快速添加、合并（同一条里别名跟着 aliasAt、各自从头建的、有一条删掉的、两台设备一边设别名一边生成清单）、撤销（存进本机、和撤销以前的那份同步）、
-// 别名的自动分类只按那一样认、设上时清单上的跟着换分类、常吃的同名会变成食材的营养（converts）。全是编的数据
+// 别名的自动分类只按那一样认、设上时清单上的跟着换分类、常吃的同名会变成食材的营养（converts）；
+// 在食谱里改名（renameIngredient：设置带到新名字上，和设别名同一套；recipeSpellings、renamePreview）。全是编的数据
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ensureSeeds, blankState, normalizeRecord, normalizeState, mergeStates, mergeRecord, canon, itemId, normName } from '../src/core/store.js';
 import { canonicalKey, canonicalName, isAliasName, aliasWalk, ALIAS_HOPS, memoryOf, memoryId, isStaple, setStaple, recordUse, categoryChoice, storeChoice,
   suggestions } from '../src/core/memory.js';
 import { ingredientIndex, ingredientRow, aliasInto, aliasPreview, unalias, aliasesOf, aliasInfo, setIngredientCategory, setIngredientStore, forgetIngredient,
-  forgetPreview } from '../src/core/ingredients.js';
+  forgetPreview, renameIngredient, renamePreview, recipeSpellings } from '../src/core/ingredients.js';
 import { addFromInput, setStatus, editItem, defaultsFor, liveList, totalLabel } from '../src/core/items.js';
 import { saveRecipe, ingredientGroup, recipeLines, addRecipeToList, recipesUsing } from '../src/core/recipes.js';
 import { addEntry, editEntry, deleteEntry, planLines, generateList, planSource } from '../src/core/plan.js';
@@ -541,4 +542,146 @@ test('aliasInto：要把营养搬过去、into 的名字是一样常吃的（kin
   const u = seeded();
   saveIngredientFood(u, '土鸡蛋', { per: { kcal: '150' } }, now());
   assert.equal(aliasPreview(u, '土鸡蛋', '鸡蛋').converts, false);
+});
+
+// ---------- 在食谱里改名（2026-12-15：以前是「食谱」页的「食材替换」，设置跟着带到新名字上） ----------
+const ingNames = (s) => Object.values(s.data.recipes).filter(r => !r.deleted).flatMap(r => r.ings.map(g => g.name));
+
+test('renameIngredient：旧的那一样没有食谱用了 → 设置搬到新名字上（分类、营养、一个多重、常备品、指定的商店），从旧的上清掉；买过的次数不带；问要不要设成别名（alias）', () => {
+  const s = seeded();
+  saveRecipe(s, null, { name: '红烧肉', ings: [{ name: '生抽', qty: '2', unit: '勺' }, { name: '五花肉' }] }, now());
+  saveRecipe(s, null, { name: '凉拌黄瓜', ings: [{ name: '生抽（最后淋）' }, { name: '生抽王' }] }, now());
+  setIngredientCategory(s, '生抽', 'c_frozen', now());
+  setStaple(s, '生抽', true, now());
+  setIngredientStore(s, '生抽', 's_hmart', now());
+  saveIngredientFood(s, '生抽', { per: { kcal: '50' } }, now());
+  saveIngredientFood(s, '生抽', { grams: '15', unit: '勺' }, now());
+  const it = addFromInput(s, L, '生抽', now());
+  s.data.items[it.id] = { ...s.data.items[it.id], storeId: 's_costco' };
+  setStatus(s, it.id, 'done', now());
+  const before = canon(s);
+  assert.deepEqual(renamePreview(s, '生抽', '酱油'), { moved: ['category', 'nutrition', 'weights', 'staple', 'store'], kept: [] });
+  assert.equal(canon(s), before, '先看不改数据');
+  // 只改了「生抽」这种写法：「生抽（最后淋）」还在，旧的那一样还有食谱用着
+  const r = renameIngredient(s, '生抽', '酱油', now());
+  assert.deepEqual(r, { recipes: 1, rows: 1, moved: ['category', 'nutrition', 'weights', 'staple', 'store'], kept: [], alias: null });
+  assert.deepEqual([categoryChoice(s, '酱油'), isStaple(s, '酱油'), storeChoice(s, '酱油'), resolveIngredient(s, '酱油').per100.kcal, liveFood(s, foodId('酱油')).grams],
+    [{ id: 'c_frozen', set: true }, true, { id: 's_hmart', set: true }, 50, { 勺: 15 }], '新名字有了旧的设置');
+  assert.deepEqual([categoryChoice(s, '生抽'), isStaple(s, '生抽'), storeChoice(s, '生抽').set, resolveIngredient(s, '生抽').per100.kcal],
+    [{ id: 'c_frozen', set: true }, true, true, 50], '还有食谱用着：只抄过去，旧的照旧');
+  // 再把最后一种写法也改掉：这回搬过去（新名字都已经设了：照它的、旧的留着），问要不要设成别名
+  const r2 = renameIngredient(s, '生抽（最后淋）', '酱油', now());
+  assert.deepEqual([r2.rows, r2.moved, r2.kept, r2.alias], [1, [], ['category', 'nutrition', 'weights', 'staple', 'store'], '生抽']);
+  assert.deepEqual(ingNames(s).sort(), ['五花肉', '生抽王', '酱油', '酱油'].sort(), '包含它的「生抽王」不算');
+  assert.equal(itemOf(s, '生抽').name, '生抽', '清单上的不改');
+  // 一开始就全改掉的：搬过去、从旧的上清掉
+  const t = seeded();
+  saveRecipe(t, null, { name: '红烧肉', ings: [{ name: '生抽', qty: '2', unit: '勺' }] }, now());
+  setIngredientCategory(t, '生抽', 'c_frozen', now());
+  setStaple(t, '生抽', true, now());
+  setIngredientStore(t, '生抽', 's_hmart', now());
+  saveIngredientFood(t, '生抽', { per: { kcal: '50' } }, now());
+  const bought = addFromInput(t, L, '生抽', now());
+  t.data.items[bought.id] = { ...t.data.items[bought.id], storeId: 's_costco' };
+  setStatus(t, bought.id, 'done', now());
+  const r3 = renameIngredient(t, '生抽', '酱油', now());
+  assert.deepEqual([r3.moved, r3.kept, r3.alias], [['category', 'nutrition', 'staple', 'store'], [], '生抽']);
+  const m = memoryOf(t, '生抽');
+  assert.deepEqual([m.categoryId, 'categorySet' in m, 'staple' in m, 'storeId' in m, Object.keys(m.stores)], [null, false, false, false, ['s_costco']], '带过去的清掉，买过的次数留着');
+  assert.equal(liveFood(t, foodId('生抽')), null, '营养那一条搬过去了');
+  assert.deepEqual([categoryChoice(t, '酱油'), isStaple(t, '酱油'), storeChoice(t, '酱油'), resolveIngredient(t, '酱油').per100.kcal],
+    [{ id: 'c_frozen', set: true }, true, { id: 's_hmart', set: true }, 50]);
+  assert.equal(memoryOf(t, '酱油').stores.s_costco, undefined);
+  // 接着设成别名：只剩买过的次数要并过去
+  const p = aliasPreview(t, '生抽', '酱油');
+  assert.deepEqual([p.moved, p.kept, p.converts], [['purchases'], [], false]);
+  aliasInto(t, '生抽', '酱油', now());
+  assert.deepEqual([canonicalKey(t, '生抽'), memoryOf(t, '酱油').stores.s_costco.n], ['酱油', 1]);
+});
+
+test('renameIngredient：新名字自己设了的照它的、没带过去的留在旧的上（不丢；设别名时再说）；新名字是常吃的不带营养、一个多重（点了就改，没问过）', () => {
+  const s = seeded();
+  saveRecipe(s, null, { name: '红烧肉', ings: [{ name: '生抽' }] }, now());
+  setIngredientCategory(s, '生抽', 'c_frozen', now());
+  setStaple(s, '生抽', true, now());
+  saveIngredientFood(s, '生抽', { per: { kcal: '50' } }, now());
+  saveIngredientFood(s, '生抽', { grams: '15', unit: '勺' }, now());
+  setIngredientCategory(s, '酱油', 'c_produce', now());
+  saveIngredientFood(s, '酱油', { grams: '18', unit: '勺' }, now());
+  const r = renameIngredient(s, '生抽', '酱油', now());
+  assert.deepEqual([r.moved, r.kept, r.alias], [['nutrition', 'staple'], ['category', 'weights'], '生抽']);
+  assert.deepEqual([categoryChoice(s, '酱油'), isStaple(s, '酱油'), liveFood(s, foodId('酱油')).grams, resolveIngredient(s, '酱油').per100.kcal],
+    [{ id: 'c_produce', set: true }, true, { 勺: 18 }, 50]);
+  assert.deepEqual([categoryChoice(s, '生抽'), isStaple(s, '生抽')], [{ id: 'c_frozen', set: true }, false], '分类留在旧的上，常备品搬走了');
+  assert.deepEqual(liveFood(s, foodId('生抽')).grams, { 勺: 15 }, '一个多重有没带过去的：营养那一条留着');
+  // 设别名时说「照「酱油」的」（danger）
+  assert.deepEqual(aliasPreview(s, '生抽', '酱油').kept, ['category', 'nutrition', 'weights']);
+  // 新名字是一样常吃的：营养、一个多重不带（不把常吃的悄悄变成食材的营养），别的照带
+  const t = seeded();
+  saveRecipe(t, null, { name: '蒸蛋', ings: [{ name: '土鸡蛋' }] }, now());
+  rememberFood(t, '鸡蛋', { kcal: 70 }, { serving: '1 个' }, now());
+  saveIngredientFood(t, '土鸡蛋', { per: { kcal: '150' } }, now());
+  setStaple(t, '土鸡蛋', true, now());
+  assert.deepEqual(renamePreview(t, '土鸡蛋', '鸡蛋'), { moved: ['staple'], kept: ['nutrition'] });
+  const r2 = renameIngredient(t, '土鸡蛋', '鸡蛋', now());
+  assert.deepEqual([r2.moved, r2.kept], [['staple'], ['nutrition']]);
+  assert.equal(foodOf(t, '鸡蛋').kind, 'food', '常吃的不动');
+  assert.equal(liveFood(t, foodId('土鸡蛋')).per.kcal, 150, '没带过去的营养留在旧的上');
+  assert.equal(isStaple(t, '鸡蛋'), true);
+});
+
+test('renameIngredient：只换写法（还是同一样：「盐（腌料）」换成「盐」、别名「莲藕」换成「藕」）什么设置也不动、不问别名；名字空着、一样的不改', () => {
+  const s = seeded();
+  saveRecipe(s, null, { name: '腌肉', ings: [{ name: '盐（腌料）' }, { name: '莲藕' }] }, now());
+  setStaple(s, '盐', true, now());
+  setIngredientCategory(s, '藕', 'c_produce', now());
+  aliasInto(s, '莲藕', '藕', now());
+  const before = canon({ ...s, data: { ...s.data, recipes: {} } });
+  assert.deepEqual(renamePreview(s, '盐（腌料）', '盐'), { moved: [], kept: [] });
+  assert.deepEqual(renameIngredient(s, '盐（腌料）', '盐', now()), { recipes: 1, rows: 1, moved: [], kept: [], alias: null });
+  assert.deepEqual(renameIngredient(s, '莲藕', '藕', now()), { recipes: 1, rows: 1, moved: [], kept: [], alias: null });
+  assert.equal(canon({ ...s, data: { ...s.data, recipes: {} } }), before, '食谱以外什么也没变');
+  assert.deepEqual(ingNames(s), ['盐', '藕']);
+  assert.deepEqual(renameIngredient(s, '盐', '盐', now()), { recipes: 0, rows: 0, moved: [], kept: [], alias: null });
+  assert.deepEqual(renameIngredient(s, '盐', ' ', now()), { recipes: 0, rows: 0, moved: [], kept: [], alias: null });
+  assert.deepEqual(renamePreview(s, '盐', ''), { moved: [], kept: [] });
+});
+
+test('renameIngredient：写的是别名（「莲藕」是「藕」的）→ 旧的那一样是「藕」：「藕」没有食谱用了才搬、问的是「藕」；新名字是别的一样的别名 → 带到那一样上', () => {
+  const s = seeded();
+  saveRecipe(s, null, { name: '汤', ings: [{ name: '莲藕' }] }, now());
+  setStaple(s, '藕', true, now());
+  aliasInto(s, '莲藕', '藕', now());
+  aliasInto(s, '老抽', '酱油', now());
+  const r = renameIngredient(s, '莲藕', '荷藕', now());
+  assert.deepEqual([r.moved, r.alias], [['staple'], '藕']);
+  assert.equal(isStaple(s, '荷藕'), true);
+  // 设成别名：「藕」的别名「莲藕」也跟着改指「荷藕」
+  aliasInto(s, r.alias, '荷藕', now());
+  assert.deepEqual([canonicalKey(s, '藕'), canonicalKey(s, '莲藕')], ['荷藕', '荷藕']);
+  // 换成「老抽」（「酱油」的别名）：常备品带到「酱油」上
+  const t = seeded();
+  saveRecipe(t, null, { name: '红烧肉', ings: [{ name: '生抽' }] }, now());
+  setStaple(t, '生抽', true, now());
+  aliasInto(t, '老抽', '酱油', now());
+  const r2 = renameIngredient(t, '生抽', '老抽', now());
+  assert.deepEqual([r2.moved, r2.alias], [['staple'], '生抽']);
+  assert.equal(memoryOf(t, '酱油').staple, true);
+  assert.equal('staple' in memoryOf(t, '老抽'), false);
+});
+
+test('recipeSpellings：一样食材在食谱里的几种写法（带说明的、别名都算；包含它的不算；删掉的食谱不算），几道食谱用、用得多的在前', () => {
+  const s = seeded();
+  saveRecipe(s, null, { name: 'a', ings: [{ name: '盐' }, { name: '藕' }] }, now());
+  saveRecipe(s, null, { name: 'b', ings: [{ name: '盐' }, { name: '盐（腌料）' }, { name: '莲藕' }, { name: '盐焗鸡粉' }] }, now());
+  saveRecipe(s, null, { name: 'c', ings: [{ name: '鹽' }, { name: '莲藕' }] }, now());
+  const gone = saveRecipe(s, null, { name: 'd', ings: [{ name: '盐（调味）' }] }, now()).recipe;
+  s.data.recipes[gone.id] = { ...s.data.recipes[gone.id], deleted: true, updatedAt: now() };
+  aliasInto(s, '莲藕', '藕', now());
+  assert.deepEqual(recipeSpellings(s, '盐'), [{ name: '盐', n: 3 }, { name: '盐（腌料）', n: 1 }], '简繁一样的算一种');
+  assert.deepEqual(recipeSpellings(s, '盐（腌料）'), recipeSpellings(s, '盐'));
+  assert.deepEqual(recipeSpellings(s, '藕'), [{ name: '莲藕', n: 2 }, { name: '藕', n: 1 }]);
+  assert.deepEqual(recipeSpellings(s, '莲藕'), recipeSpellings(s, '藕'), '别名打开的也是那一样的');
+  assert.deepEqual(recipeSpellings(s, '海盐'), []);
+  assert.deepEqual(recipeSpellings(s, ''), []);
 });

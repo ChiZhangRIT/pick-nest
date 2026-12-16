@@ -51,6 +51,19 @@ test('确认框：只有一句话时那句话就是它的名字（读屏打开�
   } finally { env.restore(); }
 });
 
+test('确认框：标题、那句话让开提示条（还开着的「撤销」挪进来时放到确认框上面，不盖住问的话）；按钮条本来就让开', async () => {
+  const env = setup();
+  try {
+    const p = confirmDialog({ title: '把「生抽」设成「酱油」的别名？', message: '设成别名以后，清单上写「生抽」也算成「酱油」。', confirmLabel: '设成别名', cancelLabel: '不用' });
+    const d = dialog(env.doc);
+    const head = find(d, el => (el.className || el.attrs.class || '').split(' ').includes('sheet-head'));
+    const body = find(d, el => (el.className || el.attrs.class || '').split(' ').includes('sheet-body'));
+    assert.deepEqual([head.dataset.toastAvoid, body.dataset.toastAvoid], ['1', '1']);
+    await button(d, '不用').fire('click');
+    assert.equal(await p, false);
+  } finally { env.restore(); }
+});
+
 test('提示条：读屏念一直在页面里的 #toast-live；焦点在「撤销」上时不倒计时；按了「撤销」焦点回到原来的地方，不掉回 <body>', async () => {
   const env = setup();
   try {

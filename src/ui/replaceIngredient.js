@@ -1,113 +1,74 @@
-// 「食材替换」的面板（「食谱」页左上角）：两步——
-//   1. 搜一样食材：食谱里用到的食材按名字搜（core/recipes.js 的 ingredientNames：简繁、大小写一样的算一样，后面写几道食谱用到），点一个；
-//   2. 先看用到它的食谱和那几行（replacePreview：名字一样的，不是包含——换「生抽」不会动「生抽王」），写新名字，「替换」=
-//      一次 ctx.mutate（replaceIngredient：所有食谱里这几行一起改名，数量、单位、备注不变；常备品跟着换到新名字），能撤销。
-//      清单上的东西不改（那是当时加的；面板上说一句）。「返回」回到第 1 步，搜的字还在。
-//      「换成」放在食谱列表上面：常用的调料几十道食谱都用，列表在上面的话输入框、出错的提示都在屏幕外面，点「替换」像没反应。
-//      写的新名字有的食谱里已经有了（replaceDuplicates）→ 说一句「会有两行」，不拦着（腌料、调味各一份盐本来就可以两行）。
-// 写了新名字再关面板先问（和别的编辑面板一样）。面板不在页面里：数据变了页面重画不打断它；点「替换」时按那时的数据算。
-import { h, icon } from './dom.js';
+// 「在食谱里改名」的面板（2026-12-15 起从一样食材的面板 ui/ingredientSheet.js 里点一种写法打开；以前是「食谱」页左上角的「食材替换」，先搜一样）：
+//   上面「换成」（原来的名字选中了：直接打新的就是改名），下面用到它的食谱和那几行（replacePreview：名字一样的，不是包含——换「生抽」不会动「生抽王」）。
+//   「改名」= 一次 ctx.mutate（core/ingredients.js 的 renameIngredient：所有食谱里这几行一起改名，数量、单位、备注不变；旧的那一样的设置带到新名字上），能撤销。
+//   清单上的东西不改（那是当时加的；面板上说一句）。
+//   「换成」放在食谱列表上面：常用的调料几十道食谱都用，列表在上面的话输入框、出错的提示都在屏幕外面，点「改名」像没反应。
+//   写的新名字有的食谱里已经有了（replaceDuplicates）→ 说一句「会有两行」，不拦着（腌料、调味各一份盐本来就可以两行）。
+//   会带过去哪几样设置也说一句（renamePreview；新名字自己设了的照它的）：点了就改、不再问，先看得到。
+// 写了新名字再关面板先问（和别的编辑面板一样）。面板不在页面里：数据变了页面重画不打断它；点「改名」时按那时的数据算。
+// 改完交给 done(结果, 新名字)：要不要设成别名由打开它的面板问（renameIngredient 的 alias）。
+import { h } from './dom.js';
 import { t, listJoin } from '../i18n.js';
-import { field, showErr, discardGuard, onEnter, composing } from './form.js';
-import { ingredientNames, replacePreview, replaceIngredient, replaceDuplicates, recipeName } from '../core/recipes.js';
-import { isStaple } from '../core/memory.js';
-import { live } from '../core/store.js';
+import { field, showErr, discardGuard, onEnter } from './form.js';
+import { replacePreview, replaceDuplicates, recipeName } from '../core/recipes.js';
+import { renameIngredient, renamePreview } from '../core/ingredients.js';
+import { headName } from '../core/memory.js';
 import { collatorFor } from '../core/group.js';
 import { qtyLabel } from '../core/parse.js';
 
-/** replaceSheet(ctx)：打开面板，返回面板 */
-export function replaceSheet(ctx) {
-  let step = 1, picked = '';
-  const collator = () => collatorFor(ctx.lang());
-  const q = h('input.f-in.rep-q', { type: 'search', placeholder: t('rcp.replacePh'), 'aria-label': t('rcp.replaceLabel'), autocomplete: 'off', autocorrect: 'off',
-    autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', maxlength: 200, dataset: { fid: 'rep-q' },
-    oninput: (e) => { if (!composing(e)) drawHits(); }, oncompositionend: () => drawHits(),
-    // 回车选第一个（搜到的只有一样时最顺手）
-    onkeydown: onEnter(() => { const first = ingredientNames(ctx.state, q.value, collator(), { limit: 1 })[0]; if (first) pick(first.name); }) });
-  const hitsEl = h('ul.group.rep-hits');
-  const hitsNote = h('p.f-help.rep-none', { role: 'status' });
-  const step1 = h('div.form.rep-1', null, h('div.add-wrap.rep-search', null, icon('search', { cls: 'add-ic' }), q), hitsNote, hitsEl);
-
-  const previewEl = h('ul.group.rep-preview');
-  const toIn = h('input.f-in.rep-to', { type: 'text', autocomplete: 'off', maxlength: 200, enterkeyhint: 'done', dataset: { fid: 'rep-to' },
-    onkeydown: onEnter(() => go()), oninput: () => { showErr(toRow, null); drawDup(); } });
-  const toRow = field(t('rcp.replaceTo'), toIn, { help: t('rcp.replaceHelp') });
+/**
+ * renameSheet(ctx, 写的名字, { done })：打开面板，返回面板。done(结果, 新名字)：改好了、面板关上以后
+ * @param {any} ctx @param {string} from @param {{ done?: (res: ReturnType<typeof renameIngredient>, to: string) => void }} [opts]
+ */
+export function renameSheet(ctx, from, { done } = {}) {
+  const lang = ctx.lang(), collator = collatorFor(lang);
+  const parts = (/** @type {string[]} */ xs) => listJoin(xs.map(k => t('ing.part.' + k)), lang);
+  const previewEl = h('ul.group.rep-preview', null, replacePreview(ctx.state, from, collator).map(({ recipe, rows }) => h('li.group-row.rep-rec', null,
+    h('span.rep-rec-text', null,
+      h('span.rep-rec-name', null, recipeName(recipe, t)),
+      rows.map(g => h('span.rep-row', null, [g.name.trim(), qtyLabel(g.qty, g.unit), g.note].filter(Boolean).join(' · ')))))));
+  const toIn = h('input.f-in.rep-to', { type: 'text', autocomplete: 'off', maxlength: 200, enterkeyhint: 'done', value: from, dataset: { fid: 'rep-to' },
+    onkeydown: onEnter(() => go()), oninput: () => { showErr(toRow, null); drawNotes(); } });
+  const toRow = field(t('ing.renTo'), toIn, { help: t('ing.renHelp') });
   const dupNote = h('p.f-help.rep-dup', { role: 'status', hidden: true });
-  const stapleNote = h('p.f-help.rep-staple', { hidden: true });
-  const step2 = h('div.form.rep-2', { hidden: true }, toRow, dupNote, stapleNote, h('div.f-row.rep-in', null, h('div.f-label', null, t('rcp.replaceIn')), previewEl));
+  const carryNote = h('p.f-help.rep-carry', { hidden: true });
+  const body = h('div.form.rep-2', null, toRow, dupNote, carryNote, h('div.f-row.rep-in', null, h('div.f-label', null, t('ing.renIn')), previewEl));
 
-  const back = h('button.btn', { type: 'button', dataset: { fid: 'rep-back' }, onclick: () => (step === 1 ? s.tryClose() : toStep1()) }, t('common.cancel'));
-  const goBtn = h('button.btn.primary', { type: 'button', hidden: true, dataset: { fid: 'rep-go' }, onclick: () => go() }, t('rcp.replaceGo'));
-  const dirty = () => step === 2 && toIn.value.trim() !== picked.trim();
-  const s = ctx.sheet(h('div', null, step1, step2), {
-    title: t('rcp.replace'), cls: 'rep-sheet',
+  const goBtn = h('button.btn.primary', { type: 'button', dataset: { fid: 'rep-go' }, onclick: () => go() }, t('ing.renGo'));
+  const dirty = () => toIn.value.trim() !== from.trim();
+  const s = ctx.sheet(body, {
+    title: t('ing.renTitle', { name: from }), cls: 'rep-sheet',
     beforeClose: discardGuard(ctx, dirty, () => s),
-    foot: [back, goBtn],
+    foot: [h('button.btn', { type: 'button', dataset: { fid: 'rep-cancel' }, onclick: () => s.tryClose() }, t('common.cancel')), goBtn],
   });
 
-  function drawHits() {
-    const hits = ingredientNames(ctx.state, q.value, collator());
-    const any = live(ctx.state, 'recipes').some(r => r.ings.some(g => g.name.trim()));
-    hitsNote.textContent = !any ? t('rcp.replaceEmpty') : hits.length ? '' : t('rcp.replaceNone', { q: q.value.trim() });
-    hitsNote.hidden = !hitsNote.textContent;
-    hitsEl.hidden = !hits.length;
-    hitsEl.replaceChildren(...hits.map(({ name, n }, i) => h('li', null,
-      h('button.group-row.rep-hit.go', { type: 'button', dataset: { fid: 'rep-hit-' + i }, onclick: () => pick(name) },
-        h('span.rep-name', null, name), h('span.rep-n', null, t('rcp.replaceUsedN', { n }))))));
-  }
-  function pick(name) {
-    picked = name;
-    step = 2;
-    step1.hidden = true; step2.hidden = false;
-    back.textContent = t('rcp.replaceBack');
-    goBtn.hidden = false;
-    s.setTitle(t('rcp.replaceFrom', { name }));
-    previewEl.replaceChildren(...replacePreview(ctx.state, name, collator()).map(({ recipe, rows }) => h('li.group-row.rep-rec', null,
-      h('span.rep-rec-text', null,
-        h('span.rep-rec-name', null, recipeName(recipe, t)),
-        rows.map(g => h('span.rep-row', null, [g.name.trim(), qtyLabel(g.qty, g.unit), g.note].filter(Boolean).join(' · ')))))));
-    const staple = isStaple(ctx.state, name);
-    stapleNote.hidden = !staple;
-    stapleNote.textContent = staple ? t('rcp.replaceStaple', { name }) : '';
-    toIn.value = name;
-    showErr(toRow, null);
-    drawDup();
-    // 光标放进「换成」、选中原来的名字：直接打新的就是替换（第 1 步的列表长、往下滚过的话，面板还停在下面）
-    toIn.focus();
-    if (toIn.select) toIn.select();
-    if (toIn.scrollIntoView) toIn.scrollIntoView({ block: 'nearest' });
-  }
-  /** 新名字在哪几道食谱里已经有了：换了会有两行，说一句（三道以内写名字，多了写几道） */
-  function drawDup() {
+  /** 新名字在哪几道食谱里已经有了（换了会有两行：三道以内写名字，多了写几道）；会带过去哪几样设置 */
+  function drawNotes() {
     const to = toIn.value.trim();
-    const dup = step === 2 && to ? replaceDuplicates(ctx.state, picked, to, collator()) : [];
+    const dup = to ? replaceDuplicates(ctx.state, from, to, collator) : [];
     dupNote.hidden = !dup.length;
     dupNote.textContent = !dup.length ? '' : dup.length <= 3
-      ? t('rcp.replaceDup', { name: to, recipes: listJoin(dup.map(r => t('rcp.replaceDupName', { name: recipeName(r, t) })), ctx.lang()) })
-      : t('rcp.replaceDupN', { name: to, n: dup.length });
-  }
-  function toStep1() {
-    step = 1;
-    step1.hidden = false; step2.hidden = true;
-    back.textContent = t('common.cancel');
-    goBtn.hidden = true;
-    s.setTitle(t('rcp.replace'));
-    drawHits();
-    q.focus();
+      ? t('ing.renDup', { name: to, recipes: listJoin(dup.map(r => t('ing.renDupName', { name: recipeName(r, t) })), lang) })
+      : t('ing.renDupN', { name: to, n: dup.length });
+    const p = to ? renamePreview(ctx.state, from, to) : { moved: [], kept: [] };
+    const into = to ? headName(ctx.state, to) : '';
+    carryNote.textContent = [p.moved.length ? t('ing.renCarry', { name: headName(ctx.state, from), to: into, parts: parts(p.moved) }) : null,
+      p.kept.length ? t('ing.aliasKeeps', { into, parts: parts(p.kept) }) : null].filter(Boolean).join(lang === 'en' ? ' ' : '');
+    carryNote.hidden = !carryNote.textContent;
   }
   function go() {
-    if (step !== 2) return;
     const to = toIn.value.trim();
-    if (!to) { showErr(toRow, 'rcp.err.replaceTo'); toIn.focus(); return; }
+    if (!to) { showErr(toRow, 'ing.err.renTo'); toIn.focus(); return; }
     // 按现在的数据算（面板开着时别的设备可能改过）：一行也不会变 = 和原来的一样
-    const n = replacePreview(ctx.state, picked).filter(x => x.rows.some(g => g.name !== to)).length;
-    if (!n) { showErr(toRow, 'rcp.err.replaceSame'); toIn.focus(); return; }
-    const from = picked;
-    ctx.mutate(st => replaceIngredient(st, from, to, Date.now()), { undoLabel: t('rcp.replaced', { n, name: from }) });
+    if (!replacePreview(ctx.state, from).some(x => x.rows.some(g => g.name !== to))) { showErr(toRow, 'ing.err.renSame'); toIn.focus(); return; }
+    const res = ctx.mutate(st => renameIngredient(st, from, to, Date.now()), { undoLabel: t('ing.renDone', { name: from.trim(), to }) });
     s.close();
+    if (done) done(res, to);
   }
 
-  drawHits();
-  q.focus();
+  drawNotes();
+  // 光标放进「换成」、选中原来的名字：直接打新的就是改名
+  toIn.focus();
+  if (toIn.select) toIn.select();
   return s;
 }

@@ -5,6 +5,8 @@
 //   营养和一个多重（第 15 步 estimate.js 的 saveIngredientFood / clearIngredientFood）、忘掉（forgetPreview / forgetIngredient）。
 // 第 21 步的别名：设上（aliasInto：别名自己的设置搬到那一样没设的几样上、再从别名上清掉，别名的别名改指那一样）、确认前先看（aliasPreview）、
 //   拿掉（unalias：独立的一样、什么设置也没有）、一样的别名（aliasesOf）、写的名字是不是别名（aliasInfo）。别名不另成一行，列在那一样的一行里（row.aliases）。
+// 2026-12-15 的在食谱里改名（以前是「食谱」页的「食材替换」）：几种写法（recipeSpellings）、改名（renameIngredient：食谱里的字 + 设置带到新名字上，
+//   和设别名共用 planCarry / applyCarry）、打字时说会带过去什么（renamePreview）。
 // 不是新的集合：设置在 memory（分类、常备品、指定的商店、买过的次数）和 foods 的 kind 'ingredient'（营养、一个多重）里，两条用同一个键（docs/DATA_MODEL.md「食材」）。
 // 写法和 items.js 一样：直接改传进来的 state（页面在 ctx.mutate 里调用，撤销靠提示条），记录经过 writeRecord / deletedRecord。
 import { normName, live, writeRecord, deletedRecord } from './store.js';
@@ -13,7 +15,7 @@ import { canonicalKey, canonicalName, memoryOf, memoryId, ingredientMemory, ingr
   changeKey, patchMemory, ingredientKey, aliasWalk, aliasStamp, headName } from './memory.js';
 import { resolveIngredient, foodBase } from './estimate.js';
 import { foodId, liveFood, hasNutrition } from './foods.js';
-import { ingredientGroup } from './recipes.js';
+import { ingredientGroup, ingredientNames, replaceIngredient } from './recipes.js';
 import { catalogCategory } from './catalog.js';
 import { categoriesFor } from './categories.js';
 import { liveList, defaultsFor, categoryFits } from './items.js';
@@ -406,11 +408,96 @@ export function aliasesOf(state, name, collator = collatorFor('zh-Hans')) {
  * 面板要先说）；items：清单上还没买的几样跟着换了分类
  */
 /**
- * 设别名（「食材」面板的「加别名」是 aliasInto(选的, 这一样)，「合并到…」是 aliasInto(这一样, 选的)）：alias 变成 into 的别名。
- * into 先走到头（aliasOf 写那一样的名字，不留「莲藕 → 藕片 → 藕」的链）；alias 的 canonical 已经是它 → 什么也不改（changed: false）；
+ * @typedef {{ src: Memory[], srcFoods: Food[], intoName: string, moved: AliasPart[], kept: AliasPart[], converts: boolean,
+ *   cat: { id: string | null, set: boolean }, moveCat: boolean, nut: Food | null, moveNut: boolean, newGrams: [string, number][],
+ *   moveStaple: boolean, store: { id: string | null, set: boolean }, moveStore: boolean, bought: Record<string, { n: number, at: number }> }} Carry
+ */
+/**
+ * 一样食材（键 fromKey，不走别名：它自己的那几条 memory、foods）的设置怎么带到 into 上（不改数据）：into 没设的那几样带过去（moved），
+ * into 设了的照 into 的（kept）。purchases：买过的次数两边加起来（设别名：成了同一样；改名不带，那是旧名字买的）。
+ * convert：into 的名字是一样常吃的（foods 里 kind 'food'）时营养、一个多重也带——那一条变成食材的营养（converts），设别名的确认框先说过；
+ * 不 convert（改名：点了就改，没问过）这两样算 into 自己有的，照它的。先都读好：写了以后 canonicalKey、ingredientMems 就变了
+ * @param {State} state @param {string} fromKey @param {unknown} into @param {{ purchases: boolean, convert: boolean }} opts @returns {Carry}
+ */
+function planCarry(state, fromKey, into, { purchases, convert }) {
+  const src = ownMems(state, fromKey), dst = ingredientMems(state, into);
+  const srcFoods = ownFoods(state, fromKey), dstFood = keyFood(state, canonicalKey(state, into));
+  const intoName = headName(state, into);
+  const was = liveFood(state, foodId(intoName));
+  const food = !!was && was.kind !== 'ingredient', block = food && !convert;
+  /** @type {AliasPart[]} */
+  const moved = [], kept = [];
+  /** @param {AliasPart} part @param {boolean} has @param {boolean} intoHas */
+  const note = (part, has, intoHas) => { if (has) (intoHas ? kept : moved).push(part); return has && !intoHas; };
+  const cat = categoryFrom(src);
+  const moveCat = note('category', cat.set && (cat.id == null || categoryFits(state, cat.id, 'grocery')), categoryFrom(dst).set);
+  const nut = srcFoods.find(f => hasNutrition(f.per) || !!f.ref) || null;
+  const moveNut = note('nutrition', !!nut, block || (!!dstFood && (hasNutrition(dstFood.per) || !!dstFood.ref)));
+  /** @type {Record<string, number>} */
+  const grams = {};
+  for (const f of srcFoods) for (const [u, g] of Object.entries(isObj(f.grams) ? f.grams : {})) if (!(u in grams)) grams[u] = g;
+  const had = isObj(dstFood && dstFood.grams) ? /** @type {Record<string, number>} */ (/** @type {Food} */ (dstFood).grams) : {};
+  const newGrams = block ? [] : Object.entries(grams).filter(([u]) => had[u] == null);
+  if (newGrams.length) moved.push('weights');
+  if (newGrams.length < Object.keys(grams).length) kept.push('weights');
+  const moveStaple = note('staple', src.some(m => m.staple === true), dst.some(m => m.staple === true));
+  const store = storeFrom(state, src);
+  const moveStore = note('store', store.set, storeFrom(state, dst).set);
+  /** @type {Record<string, { n: number, at: number }>} */
+  const bought = {};
+  if (purchases) for (const m of src) for (const [sid, v] of Object.entries(isObj(m.stores) ? m.stores : {})) {
+    if (!v || !(v.n > 0)) continue;
+    const cur = own(bought, sid);
+    bought[sid] = { n: (cur ? cur.n : 0) + v.n, at: Math.max(cur ? cur.at : 0, v.at || 0) };
+  }
+  if (Object.keys(bought).length) moved.push('purchases');
+  return { src, srcFoods, intoName, moved, kept, converts: food && (moveNut || newGrams.length > 0),
+    cat, moveCat, nut, moveNut, newGrams, moveStaple, store, moveStore, bought };
+}
+
+/**
+ * 照 planCarry 写：into 那一条写上带过去的（ensure：什么也不带也写，没有就新建——设别名时那一样的名字要稳定）、foods 那一条（没有就新建）；
+ * 再按 clear 处理 from 那边：'all' 都清掉（设别名：以后按 into 算，留着的也用不上）；'moved' 只清带过去的（改名、旧的那一样没有食谱用了：
+ * into 自己设了、没带过去的留在旧的上，不丢；foods 那一条只在营养、一个多重都带过去了才删）；'none' 不动（改名、旧的还有食谱用着：只是抄过去）
+ * @param {State} state @param {Carry} p @param {unknown} into @param {number} now @param {'all' | 'moved' | 'none'} clear @param {boolean} [ensure]
+ */
+function applyCarry(state, p, into, now, clear, ensure = false) {
+  const bought = Object.entries(p.bought);
+  // into 那一条：它自己有 aliasOf 的（循环里最小的那个）changeIngredient 顺手断开
+  if (ensure || p.moveCat || p.moveStaple || p.moveStore || bought.length) {
+    changeIngredient(state, into, m => {
+      if (p.moveCat) { m.categoryId = p.cat.id; m.categorySet = true; }
+      if (p.moveStaple) m.staple = true;
+      if (p.moveStore) m.storeId = p.store.id;
+      for (const [sid, v] of bought) { const cur = own(m.stores, sid); m.stores[sid] = { ...(cur || {}), n: ((cur && cur.n) || 0) + v.n, at: Math.max((cur && cur.at) || 0, v.at) }; }
+    }, now);
+  }
+  if (p.moveNut || p.newGrams.length) {
+    const rec = foodBase(state, p.intoName, now);
+    if (p.moveNut && p.nut) { rec.per = structuredClone(p.nut.per); rec.ref = p.nut.ref || null; delete rec.auto; }
+    for (const [u, g] of p.newGrams) rec.grams[u] = g;
+    writeRecord(state, 'foods', rec, now);
+  }
+  if (clear === 'none') return;
+  const all = clear === 'all';
+  if (all || ((p.moveNut || p.newGrams.length) && !p.kept.includes('nutrition') && !p.kept.includes('weights'))) {
+    for (const f of p.srcFoods) state.data.foods[f.id] = /** @type {Food} */ (deletedRecord(f, now));
+  }
+  if (!all && !p.moveCat && !p.moveStaple && !p.moveStore) return;
+  for (const m of p.src) patchMemory(state, m, x => {
+    if (all || p.moveCat) { x.categoryId = null; delete x.categorySet; }
+    if (all || p.moveStaple) delete x.staple;
+    if (all || p.moveStore) delete x.storeId;
+    if (all) x.stores = {};
+  }, now);
+}
+
+/**
+ * 设别名（「食材」面板的「加别名」是 aliasInto(选的, 这一样)，「合并到…」是 aliasInto(这一样, 选的)，改名以后问的是 aliasInto(旧的, 新的)）：
+ * alias 变成 into 的别名。into 先走到头（aliasOf 写那一样的名字，不留「莲藕 → 藕片 → 藕」的链）；alias 的 canonical 已经是它 → 什么也不改（changed: false）；
  * 是同一样、into 走到头是 alias 自己（会成循环）→ 不让（reason 'loop'）。
  * alias 自己的设置（它的键那几条 memory、foods：分类、常备品、指定的商店、买过的次数、营养 / 指定、一个多重）**搬到** into 上 into 没设的那几样
- * （into 设了的照 into 的；次数两边加起来；into 没有 foods 那一条就新建），再从 alias 上清掉（memory 去掉那几样、stores 清空，单位、uses、写法留着；
+ * （planCarry：into 设了的照 into 的；次数两边加起来；into 没有 foods 那一条就新建），再从 alias 上清掉（memory 去掉那几样、stores 清空，单位、uses、写法留着；
  * foods 软删除）；alias 自己的别名改成直接指着 into。**清单上还没买的跟着换**（和 setIngredientCategory 一样）：没删除的食材清单上、名字走别名经过 alias 的、
  * 要买 / 以后再说的东西，设上以后自动的分类（defaultsFor）变了的换成新的——「莲藕」并进「藕」就是说清单上那一行也在「藕」的分类里。
  * 在一次 ctx.mutate 里，撤销靠提示条
@@ -424,57 +511,15 @@ export function aliasInto(state, alias, into, now = Date.now()) {
   if (aKey === iKey) return { ...out, reason: 'loop' };
   if (canonicalKey(state, alias) === iKey) return { ...out, ok: true };
   // 先都读好：设上以后 canonicalKey 就变了
-  const src = ownMems(state, aKey), dst = ingredientMems(state, into);
-  const srcFoods = ownFoods(state, aKey), dstFood = keyFood(state, iKey);
   const deps = /** @type {Memory[]} */ (live(state, 'memory')).filter(m => aliasRecord(m) && ingredientKey(m.name) !== aKey && aliasWalk(state, m.name).path.slice(1).includes(aKey));
   // 清单上会跟着走的：名字走别名经过 alias 的（alias 自己、带说明的写法、它的别名），记下设上以前自动的分类
   const open = live(state, 'items').filter(it => openItem(it) && aliasWalk(state, it.name).path.includes(aKey)).flatMap(it => {
     const list = liveList(state, it.listId);
     return list && list.kind === 'grocery' ? [{ id: it.id, list, before: defaultsFor(state, list, it.name, null).categoryId || null }] : [];
   });
-  /** @param {AliasPart} part @param {boolean} has @param {boolean} intoHas */
-  const note = (part, has, intoHas) => { if (has) (intoHas ? out.kept : out.moved).push(part); return has && !intoHas; };
-  const cat = categoryFrom(src);
-  const moveCat = note('category', cat.set && (cat.id == null || categoryFits(state, cat.id, 'grocery')), categoryFrom(dst).set);
-  const nut = srcFoods.find(f => hasNutrition(f.per) || !!f.ref) || null;
-  const moveNut = note('nutrition', !!nut, !!dstFood && (hasNutrition(dstFood.per) || !!dstFood.ref));
-  /** @type {Record<string, number>} */
-  const grams = {};
-  for (const f of srcFoods) for (const [u, g] of Object.entries(isObj(f.grams) ? f.grams : {})) if (!(u in grams)) grams[u] = g;
-  const had = isObj(dstFood && dstFood.grams) ? /** @type {Record<string, number>} */ (/** @type {Food} */ (dstFood).grams) : {};
-  const newGrams = Object.entries(grams).filter(([u]) => had[u] == null);
-  if (newGrams.length) out.moved.push('weights');
-  if (newGrams.length < Object.keys(grams).length) out.kept.push('weights');
-  const moveStaple = note('staple', src.some(m => m.staple === true), dst.some(m => m.staple === true));
-  const store = storeFrom(state, src);
-  const moveStore = note('store', store.set, storeFrom(state, dst).set);
-  /** @type {Record<string, { n: number, at: number }>} */
-  const bought = {};
-  for (const m of src) for (const [sid, v] of Object.entries(isObj(m.stores) ? m.stores : {})) {
-    if (!v || !(v.n > 0)) continue;
-    const cur = own(bought, sid);
-    bought[sid] = { n: (cur ? cur.n : 0) + v.n, at: Math.max(cur ? cur.at : 0, v.at || 0) };
-  }
-  if (Object.keys(bought).length) out.moved.push('purchases');
-
-  // into 那一条：搬过来的写上（没有就新建，名字稳定：别名上写的、「食材」页那一行都是它）；它自己有 aliasOf 的（循环里最小的那个）顺手断开
-  changeIngredient(state, into, m => {
-    if (moveCat) { m.categoryId = cat.id; m.categorySet = true; }
-    if (moveStaple) m.staple = true;
-    if (moveStore) m.storeId = store.id;
-    for (const [sid, v] of Object.entries(bought)) { const cur = own(m.stores, sid); m.stores[sid] = { ...(cur || {}), n: ((cur && cur.n) || 0) + v.n, at: Math.max((cur && cur.at) || 0, v.at) }; }
-  }, now);
-  const intoName = headName(state, into);
-  if (moveNut || newGrams.length) {
-    const was = liveFood(state, foodId(intoName));
-    out.converts = !!was && was.kind !== 'ingredient';
-    const rec = foodBase(state, intoName, now);
-    if (moveNut && nut) { rec.per = structuredClone(nut.per); rec.ref = nut.ref || null; delete rec.auto; }
-    for (const [u, g] of newGrams) rec.grams[u] = g;
-    writeRecord(state, 'foods', rec, now);
-  }
-  for (const f of srcFoods) state.data.foods[f.id] = /** @type {Food} */ (deletedRecord(f, now));
-  for (const m of src) patchMemory(state, m, x => { x.categoryId = null; delete x.categorySet; delete x.staple; delete x.storeId; x.stores = {}; }, now);
+  const p = planCarry(state, aKey, into, { purchases: true, convert: true });
+  applyCarry(state, p, into, now, 'all', true);
+  const intoName = p.intoName;
   for (const d of deps) patchMemory(state, d, x => { x.aliasOf = intoName; x.aliasAt = aliasStamp(state, d.id, now); }, now);
   changeKey(state, nameHead(alias), m => { m.aliasOf = intoName; m.aliasAt = aliasStamp(state, memoryId(aKey), now); }, now);
   for (const o of open) {
@@ -483,7 +528,7 @@ export function aliasInto(state, alias, into, now = Date.now()) {
     writeRecord(state, 'items', { ...it, categoryId: to }, now);
     out.items++;
   }
-  return { ...out, ok: true, changed: true, aliases: deps.length };
+  return { ...out, ok: true, changed: true, moved: p.moved, kept: p.kept, converts: p.converts, aliases: deps.length };
 }
 
 /**
@@ -502,6 +547,54 @@ export function unalias(state, alias, now = Date.now()) {
   if (!m || typeof m.aliasOf !== 'string') return false;
   patchMemory(state, m, x => { delete x.aliasOf; x.aliasAt = aliasStamp(state, m.id, now); }, now);
   return true;
+}
+
+// ---------- 在食谱里改名（2026-12-15：以前是「食谱」页左上角的「食材替换」） ----------
+/**
+ * 一样食材在食谱里的几种写法（面板「在食谱里改名」一节一种一行）：没删除的食谱里写的、是这一样的（canonicalKey 一样：带说明的「盐（腌料）」、
+ * 别名「海盐」都算），normName 一样的算一种——改名就按它换（recipes.js 的 replacePreview）。[{ name：用得最多的写法, n：几道食谱 }]，用得多的在前
+ * @param {State} state @param {unknown} name @param {Intl.Collator} [collator] @returns {{ name: string, n: number }[]}
+ */
+export function recipeSpellings(state, name, collator = collatorFor('zh-Hans')) {
+  const key = canonicalKey(state, name);
+  if (!key) return [];
+  return ingredientNames(state, '', collator, { limit: Infinity }).filter(x => canonicalKey(state, x.name) === key);
+}
+
+/**
+ * 改名会把哪几样设置带到新名字上（面板打字时说一句，不改数据）：moved 带过去的、kept 新名字自己设了照它的（和 renameIngredient 一样算）。
+ * 只换写法（canonicalKey 一样）、新名字空着 → 都是 []
+ * @param {State} state @param {unknown} from @param {unknown} to @returns {{ moved: AliasPart[], kept: AliasPart[] }}
+ */
+export function renamePreview(state, from, to) {
+  const fromKey = canonicalKey(state, from), toKey = canonicalKey(state, to);
+  if (!fromKey || !toKey || toKey === fromKey) return { moved: [], kept: [] };
+  const p = planCarry(state, fromKey, to, { purchases: false, convert: false });
+  return { moved: p.moved, kept: p.kept };
+}
+
+/**
+ * 在食谱里改名（一样食材的面板）：recipes.js 的 replaceIngredient 把所有食谱里写的 from 换成 to，再把旧的那一样的设置带到新名字上
+ * （planCarry：分类、营养 / 指定、一个多重、常备品、指定的商店，新名字没设的那几样；新名字是一样常吃的不带营养、一个多重：点了就改，没问过）。
+ * 旧的那一样还有食谱用着（别的写法：「盐（腌料）」换成「海盐」，别的食谱里还有「盐」）→ 只抄过去，旧的照旧；没有了 → 搬过去（带过去的从旧的上清掉，
+ * 新名字自己设了、没带过去的留在旧的上：不丢）。买过的次数不带：那是旧名字买的（设成别名时才加过去）。只换写法（canonicalKey 一样：「盐（腌料）」换成「盐」、
+ * 别名「莲藕」换成「藕」）什么设置也不动。清单上的东西不改。一次 ctx.mutate，撤销靠提示条。
+ * 返回 { recipes, rows, moved, kept, alias }：alias 是旧的那一样的名字——已经没有食谱用它、和新名字不是同一样时给，面板接着问要不要设成新名字的别名
+ * （以后清单上写它也算成新的那一样）；不然 null
+ * @param {State} state @param {unknown} from @param {unknown} to @param {number} [now]
+ * @returns {{ recipes: number, rows: number, moved: AliasPart[], kept: AliasPart[], alias: string | null }}
+ */
+export function renameIngredient(state, from, to, now = Date.now()) {
+  // 先读好：旧的那一样是哪个键、叫什么（canonical 的名字：「莲藕」是「藕」的别名时是「藕」）
+  const fromKey = canonicalKey(state, from), oldName = headName(state, from);
+  const r = replaceIngredient(state, from, to, now);
+  /** @type {{ recipes: number, rows: number, moved: AliasPart[], kept: AliasPart[], alias: string | null }} */
+  const out = { ...r, moved: [], kept: [], alias: null };
+  if (!r.rows || !fromKey || canonicalKey(state, to) === fromKey) return out;
+  const used = live(state, 'recipes').some(x => Array.isArray(x.ings) && x.ings.some((/** @type {any} */ g) => canonicalKey(state, g && g.name) === fromKey));
+  const p = planCarry(state, fromKey, to, { purchases: false, convert: false });
+  applyCarry(state, p, to, now, used ? 'none' : 'moved');
+  return { ...out, moved: p.moved, kept: p.kept, alias: used ? null : oldName };
 }
 
 export { canonicalKey, canonicalName };

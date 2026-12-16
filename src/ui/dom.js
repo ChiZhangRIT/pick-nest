@@ -377,6 +377,11 @@ export function confirmDialog(opts) {
       if (o.title) s.el.setAttribute('aria-describedby', msgId);
       else { s.el.removeAttribute('aria-label'); s.el.setAttribute('aria-labelledby', msgId); }
     }
+    // 还开着的提示条（刚才那一步的「撤销」：改了名接着问要不要设别名）挪进来时让开问的话，放到确认框上面——
+    // 不然它停在按钮条上面，正好盖住那句话（确认框矮，没有别的空地）
+    for (const el of [s.el.children[0], s.body]) if (el && el.dataset) el.dataset.toastAvoid = '1';
+    const tst = $('#toast');
+    if (tst && tst.classList.contains('on')) placeToast(tst);
     (o.danger ? cancel : ok).focus();
   });
 }

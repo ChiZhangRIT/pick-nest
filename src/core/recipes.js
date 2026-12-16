@@ -6,7 +6,8 @@
 // 确定性的规则，不用 AI：粘贴的食材拆不出来就整段当名字（宁可不认，也不认错），加进去以后还能改。
 // 第 11 步：标签（菜系、风格；预设存键、tagLabel 显示；tagChoices、usedTags、筛选在 searchRecipes 的 tags；管理标签：改名 / 合并、删除（预设删掉 = 藏起来，能恢复））、食材的默认顺序（ingredientGroup、sortIngredients、placeIngredients；
 //   第 20 步起没手动排过的一律跟着现在的分类排：orderedIngredients）、
-// 重复的食材（duplicateOf、mergeIngredient）、食材替换（ingredientNames、replacePreview、replaceDuplicates、replaceIngredient）。
+// 重复的食材（duplicateOf、mergeIngredient）、食材替换（ingredientNames、replacePreview、replaceDuplicates、replaceIngredient；2026-12-15 起是「设置 → 食材」
+//   一样食材的面板里的「在食谱里改名」，设置跟着带过去在 core/ingredients.js 的 renameIngredient）。
 // 第 12 步：成品图 photo（{ sha256, mime, w, h, bytes }）跟着 saveRecipe 存，给了才改；图片本身不在这里（core/blobStore.js、core/photo.js）。
 import { normName, writeRecord, deletedRecord, newId, live, homeLists, itemId, normalizeTags, normalizePhoto, TAG_GROUPS, GROCERY_CATEGORIES,
   RECIPE_TAG_PRESETS, isPresetTag, presetTagKey, tagId, tagTexts, setSetting, hash64 } from './store.js';
@@ -691,10 +692,11 @@ export function mergeIngredient(into, add) {
   return { ...keep, note: joinNote(into.note, [qtyLabel(add.qty, add.unit), str(add.note).trim()].filter(Boolean).join(' ')) };
 }
 
-// ---------- 食材替换（第 11 步） ----------
+// ---------- 食材替换（第 11 步；2026-12-15 起是一样食材的面板里的「在食谱里改名」） ----------
 /**
- * 「食材替换」第一步的搜索：没删除的食谱里用到的食材（normName 一样的算一样；写法用最多的那个），名字里有每个搜索词的；
- * [{ name, n：几道食谱用到 }]，名字开头就是搜索词的在前，再按用得多的、名字（collator）。最多 limit 个；空的搜索词列全部
+ * 食谱里用到的食材：没删除的食谱里写的（normName 一样的算一样；写法用最多的那个），名字里有每个搜索词的；
+ * [{ name, n：几道食谱用到 }]，名字开头就是搜索词的在前，再按用得多的、名字（collator）。最多 limit 个；空的搜索词列全部。
+ * 「在食谱里改名」列一样食材的几种写法用它（core/ingredients.js 的 recipeSpellings）
  * @param {State} state @param {unknown} query @param {Intl.Collator} [collator] @param {{ limit?: number }} [opts]
  */
 export function ingredientNames(state, query, collator = collatorFor('zh-Hans'), { limit = 50 } = {}) {
@@ -742,7 +744,7 @@ export function replaceDuplicates(state, from, to, collator = collatorFor('zh-Ha
 
 /**
  * 食材替换：所有没删除的食谱里 normName 和 from 一样的那几行改名成 to（数量、单位、备注、key 都不动）。在一次 ctx.mutate 里（能撤销）。
- * from 是常备品的话，to 也标上、from 的去掉（只是换了写法、normName 一样的是同一条，不动）。清单上的东西、已经加进清单的用量不改
+ * 只改食谱里写的字：常备品、分类这些设置跟着带到新名字上是 core/ingredients.js 的 renameIngredient（面板调的是它）。清单上的东西、已经加进清单的用量不改
  * （那是当时加的，改名字会让「这道菜已经加过」对不上，也不该悄悄改清单）。返回 { recipes：改了几道, rows：几行 }；to 空着什么也不改
  * @param {State} state @param {unknown} from @param {unknown} to @param {number} [now]
  */
@@ -756,13 +758,6 @@ export function replaceIngredient(state, from, to, now = Date.now()) {
     if (!n) continue;
     writeRecord(state, 'recipes', { ...recipe, ings }, now);
     recipes++; rows += n;
-  }
-  // 常备品按这一样食材记（第 20 步：食材的键）：只换写法的、「盐（腌料）」换成「盐」不动；换成别的一样时新的标上，
-  // 旧的那一样没有食谱再用了才取消（「盐（腌料）」换成「海盐」，别的食谱里的「盐」还是常备品）
-  const fk = canonicalKey(state, from);
-  if (canonicalKey(state, name) !== fk && isStaple(state, from)) {
-    setStaple(state, name, true, now);
-    if (!live(state, 'recipes').some(r => r.ings.some((/** @type {Ingredient} */ g) => canonicalKey(state, g.name) === fk))) setStaple(state, /** @type {string} */ (from), false, now);
   }
   return { recipes, rows };
 }

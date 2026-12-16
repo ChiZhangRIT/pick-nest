@@ -724,10 +724,9 @@ select.f-in { width: 100%; }
 .tm-deleted .tm-list { margin-top: 2px; }
 .tm-none { margin: 0 2px; }
 .tm-help { margin: 16px 2px 0; }
-/* 没有食谱时左边的「食材替换」不画：右边的「AI 导入」「新建食谱」照样靠右 */
-.rcp-replace[hidden] + .tb-group { margin-left: auto; }
+/* 「食谱」页顶栏右边的「AI 导入」「新建食谱」（左边空着：食材替换 2026-12-15 挪进了「设置 → 食材」） */
 .tb-group { display: inline-flex; align-items: center; gap: 4px; }
-/* 三个按钮放一行：中文的 320 宽也放得下；英文的字长，窄的手机上「AI Import」只留图标、再窄「New Recipe」也只留 +（字在 aria-label 里） */
+/* 英文的字长，窄的手机上「AI Import」只留图标、再窄「New Recipe」也只留 +（字在 aria-label 里） */
 @media (max-width: 429px) { html[lang="en"] .rcp-ai .tb-label { display: none; } html[lang="en"] .rcp-ai { min-width: 44px; justify-content: center; } }
 @media (max-width: 359px) { html[lang="en"] .rcp-new .tb-label { display: none; } html[lang="en"] .rcp-new { min-width: 44px; justify-content: center; } }
 .rcp-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -956,7 +955,7 @@ input.pe-range:disabled { opacity: .45; }
 .paste-keep { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink-2); font-size: 14px; cursor: pointer; }
 .paste-keep-box { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .paste-row:has(.paste-keep-box:not(:checked)) .paste-main .f-in { color: var(--muted); }
-/* 食材替换：先搜一样（一行一个，右边几道食谱），再看用到它的食谱和那几行 */
+/* 搜一样食材选（「加别名」「合并到…」：一行一个，右边写着点什么）；在食谱里改名的面板：用到它的食谱和那几行 */
 .rep-search { margin-bottom: 10px; }
 .rep-search .rep-q { padding-left: 40px; }
 .rep-none { margin: 4px 2px 0; }
@@ -969,7 +968,7 @@ input.pe-range:disabled { opacity: .45; }
 .rep-rec-name { font-size: 16px; font-weight: 550; overflow-wrap: anywhere; }
 .rep-row { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .rep-2 .rep-in { margin-top: 16px; }
-.rep-staple, .rep-dup { margin-top: 10px; }
+.rep-carry, .rep-dup { margin-top: 10px; }
 /* 窄手机（< 360）：名字一整行（不然「郫县豆瓣酱」只露出三个字），数量、单位、× 在下一行 */
 @media (max-width: 359px) {
   .paste-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
@@ -1427,6 +1426,9 @@ div.ai-video-poster { display: grid; place-items: center; color: var(--muted); }
 .ing-alias-of-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 6px 0; }
 .ing-alias-of-t { font-size: 17px; overflow-wrap: anywhere; }
 .ing-alias-of-cat { font-size: 13px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+/* 在食谱里改名（2026-12-15）：一种写法一行（名字、右边几道食谱、›），点了打开改名的面板 */
+.ing-ren-list { margin-bottom: 6px; }
+.ing-ren-help { margin: 0 2px; }
 .ali-help { margin: -4px 2px 12px; }
 
 /* ================= 收件匣、分享到 PickNest（第 23 步） ================= */

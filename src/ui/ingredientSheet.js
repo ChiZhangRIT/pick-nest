@@ -8,6 +8,8 @@
 //   常备品开关；常去的商店（「自动（按买过的：H Mart）」/ 没删除、没归档的店；指定的店后来归档了照样列着、标「已归档」；只管以后加的）；
 //   「别名」（第 21 步）：列出别名、每个「拿掉」；「加别名」（aliasPicker：搜已有的食材或者写一个新名字，有自己设置的先说会并进来）；
 //     从「食材」页打开的还有「合并到…」（选另一样：这一样变成它的别名）；
+//   「在食谱里改名」（2026-12-15，以前是「食谱」页左上角的「食材替换」）：食谱里写的几种写法一种一行（core/ingredients.js 的 recipeSpellings），
+//     点了打开改名的面板（ui/replaceIngredient.js）；改完旧的那一样没有食谱用了，面板换成新名字的（设置都带过去了），再问要不要把旧的设成它的别名；
 //   最下面「删除这一样的设置」（忘掉：先问，说清会清掉什么、还有几道食谱几样东西用着；danger，焦点先给「取消」；什么也没记过的不显示）。
 // 写的名字是别名（「莲藕」是「藕」的别名）：面板只有一句「是「藕」的别名」（下面写着「藕」现在的分类；点了在同一个面板里换成「藕」的）和「不再是别名」。
 // 都是一次 ctx.mutate，提示条能撤销。面板不在页面里：数据变了（撤销、同步）由打开它的页面在 onChange 里调返回的 refresh()；自己改了的马上重画。
@@ -18,8 +20,9 @@ import { field, showErr, discardGuard, onEnter, composing } from './form.js';
 import { kcalText, nowrapParts } from './logSheet.js';
 import { pickSheet, ownSheet, tableName } from './estimateSheet.js';
 import { ingredientRow, ingredientIndex, previewIngredientCategory, setIngredientCategory, setIngredientStore, forgetPreview, forgetIngredient,
-  aliasInfo, aliasInto, aliasPreview, unalias } from '../core/ingredients.js';
-import { canonicalName, canonicalKey, ingredientKey, ingredientMemory, ingredientMems, countedFrom, setStaple } from '../core/memory.js';
+  aliasInfo, aliasInto, aliasPreview, unalias, recipeSpellings } from '../core/ingredients.js';
+import { canonicalName, canonicalKey, ingredientKey, ingredientMemory, ingredientMems, countedFrom, setStaple, headName } from '../core/memory.js';
+import { renameSheet } from './replaceIngredient.js';
 import { resolveIngredient, ingredientRecord, saveIngredientFood, clearIngredientNutrition } from '../core/estimate.js';
 import { categoriesFor } from '../core/categories.js';
 import { categoryGroup } from '../core/recipes.js';
@@ -39,6 +42,20 @@ function catLabel(state, id) {
 function storeName(state, id) {
   const s = id ? own(isObj(state.data.stores) ? state.data.stores : {}, id) : null;
   return s && !s.deleted ? s.name : '';
+}
+/**
+ * 设别名的确认框里说的（aliasPreview 的结果；「加别名」「合并到…」和改名以后问的同一套）：会并进来的、照那一样的、常吃的会变成食材的营养、带着几个别名。
+ * an / inn：提示里写的两个名字。返回 { message, danger }：别名自己设了、那一样也设了的（kept）会从别名上清掉，以后拿掉别名也不回来；
+ * 常吃的会变成食材的营养：都是删东西，焦点先给「取消」
+ * @param {import('../core/ingredients.js').AliasResult} p @param {string} an @param {string} inn @param {string} lang
+ */
+function aliasWords(p, an, inn, lang) {
+  const parts = (/** @type {string[]} */ xs) => listJoin(xs.map(k => t('ing.part.' + k)), lang);
+  const message = [p.moved.length ? t('ing.aliasMoves', { alias: an, into: inn, parts: parts(p.moved) }) : null,
+    p.kept.length ? t('ing.aliasKeeps', { into: inn, parts: parts(p.kept) }) : null,
+    p.converts ? t('ing.aliasConverts', { into: inn }) : null,
+    p.aliases ? t('ing.aliasCarry', { name: an, n: p.aliases }) : null].filter(Boolean).join(lang === 'en' ? ' ' : '');
+  return { message, danger: p.kept.length > 0 || p.converts };
 }
 
 /**
@@ -150,10 +167,20 @@ export function ingredientSheet(ctx, written, { onChange = null, onClose = null,
       merge ? h('div.est-acts', null, h('button.link-btn', { type: 'button', 'aria-label': t('ing.mergeLabel', { name }), 'aria-haspopup': 'dialog', dataset: { fid: 'ing-merge' },
         onclick: () => aliasPicker(ctx, { mode: 'into', name, key: row.key, done: changed }) }, t('ing.mergeInto'))) : null);
 
+    // ---------- 在食谱里改名 ----------
+    // 一种写法一行（「盐」「盐（腌料）」、别名「海盐」各一行，几道食谱用到）；没有食谱用到的不画（改名只改食谱里写的字，清单上的不改）
+    const spells = recipeSpellings(st, name, collatorFor(lang));
+    const rename = spells.length ? h('section.ing-sec.ing-rename', null, h('h3.group-h', null, t('ing.rename')),
+      h('ul.group.rep-hits.ing-ren-list', null, spells.map(x => h('li', null,
+        h('button.group-row.rep-hit.go.ing-ren', { type: 'button', 'aria-haspopup': 'dialog', 'aria-label': t('ing.renameLabel', { name: x.name, n: x.n }),
+          dataset: { fid: renFid(x.name) }, onclick: () => renameIt(x.name) },
+          h('span.rep-name', null, x.name), h('span.rep-n', null, t('ing.renameN', { n: x.n })))))),
+      h('p.f-help.ing-ren-help', null, t('ing.renameHelp'))) : null;
+
     // ---------- 忘掉 ----------
     const forget = row.own ? h('div.ing-foot', null, h('button.btn.block.danger', { type: 'button', dataset: { fid: 'ing-forget' }, onclick: () => forgetIt() }, t('ing.forget'))) : null;
 
-    box.replaceChildren(...[head, catRow, nut, weights, h('div.group.ing-staple', null, staple), storeRow, aliases, forget].filter(Boolean));
+    box.replaceChildren(...[head, catRow, nut, weights, h('div.group.ing-staple', null, staple), storeRow, aliases, rename, forget].filter(Boolean));
   }
 
   /**
@@ -199,6 +226,35 @@ export function ingredientSheet(ctx, written, { onChange = null, onClose = null,
     changed();
     const el = box.querySelector('[data-fid="ing-alias-add"]');
     if (el && !box.contains(document.activeElement)) el.focus();
+  }
+  /** 「在食谱里改名」一行的 data-fid（写法是用户写的字，按哈希给） @param {string} n */
+  const renFid = (n) => 'ing-ren-' + hash64(normName(n));
+  /** 打开改名的面板；改完旧的那一样没有食谱用了（alias）：面板换成新名字的，再问要不要把旧的设成它的别名 @param {string} from */
+  function renameIt(from) {
+    renameSheet(ctx, from, { done: (res, to) => {
+      // 新名字是别的一样的别名（「豉油」是「酱油」的）：换成那一样的面板，不是别名的那一页
+      if (res.alias) written = canonicalName(ctx.state, to);
+      changed();
+      // 点的那一行多半跟着重画、不在了（换成了新名字的面板）：焦点给新名字那一行，没有就给这一节的第一行
+      const el = box.querySelector(`[data-fid="${renFid(to)}"]`) || box.querySelector('.ing-ren') || box.querySelector('[data-fid="ing-cat"]');
+      if (el) el.focus();
+      if (res.alias) offerAlias(res.alias, to);
+    } });
+  }
+  /**
+   * 改名以后问一句：旧的那一样（食谱里已经没有了）设成新名字的别名？——以后清单上写它也算成新的那一样。「不用」什么也不改。
+   * 说法和「加别名」的确认框一样（aliasWords），前面先说设上以后怎样 @param {string} alias @param {string} to
+   */
+  async function offerAlias(alias, to) {
+    const into = headName(ctx.state, to);
+    const p = aliasPreview(ctx.state, alias, to);
+    if (!p.ok || !p.changed) return;
+    const w = aliasWords(p, alias, into, lang);
+    const message = [t('ing.renAliasLead', { alias, into }), w.message].filter(Boolean).join(lang === 'en' ? ' ' : '');
+    if (!(await ctx.confirm({ title: t('ing.aliasQ', { alias, into }), message, confirmLabel: t('ing.aliasGo'), cancelLabel: t('ing.renAliasNo'), ...(w.danger ? { danger: true } : {}) }))) return;
+    const label = t('ing.aliasSet', { alias, into }) + (p.items ? t('ing.moved', { n: p.items }) : '');
+    ctx.mutate(x => aliasInto(x, alias, to, Date.now()), { undoLabel: label });
+    changed();
   }
   function setStore(v) {
     const name = nameOf(), id = v === 'auto' ? null : v;
@@ -303,13 +359,7 @@ export function aliasPicker(ctx, { mode, name, key, done }) {
     if (!p.ok) { note.textContent = t(p.reason === 'loop' ? 'ing.pickSelf' : 'ing.pickNone', { name: inn }); note.hidden = false; return; }
     if (!p.changed) { note.textContent = t('ing.pickAlready', { q: an, name: inn }); note.hidden = false; return; }
     if (p.moved.length || p.kept.length || p.aliases) {
-      const parts = (/** @type {string[]} */ xs) => listJoin(xs.map(k => t('ing.part.' + k)), lang);
-      const message = [p.moved.length ? t('ing.aliasMoves', { alias: an, into: inn, parts: parts(p.moved) }) : null,
-        p.kept.length ? t('ing.aliasKeeps', { into: inn, parts: parts(p.kept) }) : null,
-        p.converts ? t('ing.aliasConverts', { into: inn }) : null,
-        p.aliases ? t('ing.aliasCarry', { name: an, n: p.aliases }) : null].filter(Boolean).join(lang === 'en' ? ' ' : '');
-      // 别名自己设了、那一样也设了的（kept）会从别名上清掉，以后拿掉别名也不回来；常吃的会变成食材的营养：都是删东西，焦点先给「取消」
-      const danger = p.kept.length > 0 || p.converts;
+      const { message, danger } = aliasWords(p, an, inn, lang);
       if (!(await ctx.confirm({ title: t('ing.aliasQ', { alias: an, into: inn }), message, confirmLabel: t('ing.aliasGo'), ...(danger ? { danger: true } : {}) }))) return;
     }
     const label = t('ing.aliasSet', { alias: an, into: inn }) + (p.items ? t('ing.moved', { n: p.items }) : '');

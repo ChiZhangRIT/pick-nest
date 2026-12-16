@@ -674,7 +674,7 @@ test('快速添加：食材清单上打字时联想「用到它的食谱」（�
   } finally { env.done(); }
 });
 
-// ---------- 第 11 步：标签、卡片上的「加到清单」、食材替换、编辑页的标签 / 排序 / 重复、粘贴预览里的重复 ----------
+// ---------- 第 11 步：标签、卡片上的「加到清单」、编辑页的标签 / 排序 / 重复、粘贴预览里的重复（食材替换的面板 2026-12-15 挪进了「设置 → 食材」：tests/aliasesView.test.mjs） ----------
 /** 三道带标签的：水煮鱼（川菜 · 下饭）、剁椒鱼头（湘菜 · 宴客）、番茄炒蛋（快手 · 下饭）；再加 seedRecipes 的三道（没标签） */
 function seedTagged(s) {
   const ids = seedRecipes(s);
@@ -738,16 +738,12 @@ test('「食谱」页：卡片上写着标签；按标签筛选（一组里任�
   } finally { env.done(); }
 });
 
-test('「食谱」页：每张卡片右边的购物车直接打开「加到清单」（点卡片别的地方照旧去那道食谱）；加完不重画卡片，焦点不丢；没有食谱时没有「食材替换」', async () => {
-  let env = setup();
+test('「食谱」页：每张卡片右边的购物车直接打开「加到清单」（点卡片别的地方照旧去那道食谱）；加完不重画卡片，焦点不丢；左上角没有「食材替换」（挪进了「设置 → 食材」）', async () => {
+  const env = setup({ seed: seedRecipes });
   try {
     const main = env.mount(recipesView, { name: 'recipes' });
-    assert.equal(fid(main, 'rcp-replace').hidden, true, '没有食谱：不画「食材替换」');
-  } finally { env.done(); }
-  env = setup({ seed: seedRecipes });
-  try {
-    const main = env.mount(recipesView, { name: 'recipes' });
-    assert.equal(fid(main, 'rcp-replace').hidden, false);
+    assert.equal(fid(main, 'rcp-replace'), null);
+    assert.deepEqual(byCls(main, 'toolbar').children.map(c => c.tag), ['span', 'span'], '左边空着，右边「AI 导入」「新建食谱」');
     const cart = fid(main, 'rcp-cart-' + env.ids.hsr);
     assert.equal(cart.tag, 'button');
     assert.equal(cart.attrs['aria-label'], '把「红烧肉」加到清单');
@@ -764,65 +760,6 @@ test('「食谱」页：每张卡片右边的购物车直接打开「加到清�
     assert.equal(Object.values(S().data.items).filter(i => i.needs && Object.keys(i.needs).length).length, 3, '五花肉、洋葱、盐加进清单');
     assert.equal(fid(env.main, 'rcp-cart-' + env.ids.hsr), cart, '和食谱无关的修改：卡片不重画');
     assert.equal(document.activeElement, cart);
-  } finally { env.done(); }
-});
-
-test('食材替换：搜一样 → 看用到它的食谱和那几行 → 写新名字 → 一次改完（常备品跟着换）、能撤销；空的、一样的不让换；「返回」回到搜索', async () => {
-  const env = setup({ seed: (s) => {
-    const ids = seedRecipes(s);
-    saveRecipe(s, null, { name: '凉拌黄瓜', ings: [{ name: '黄瓜', qty: '2', unit: '根' }, { name: '生抽', qty: '1', unit: '勺', note: '最后淋' }] }, now());
-    return ids;
-  } });
-  try {
-    const main = env.mount(recipesView, { name: 'recipes' });
-    fid(main, 'rcp-replace').click();
-    const sh = env.sheet();
-    assert.equal(sh.title, '食材替换');
-    assert.equal(document.activeElement, fid(sh.el, 'rep-q'));
-    assert.equal(fid(sh.el, 'rep-go').hidden, true, '先选一样');
-    await type(fid(sh.el, 'rep-q'), '抽');
-    assert.deepEqual(allCls(sh.el, 'rep-hit').map(b => [byCls(b, 'rep-name').textContent, byCls(b, 'rep-n').textContent]), [['生抽', '2 道食谱']]);
-    await type(fid(sh.el, 'rep-q'), '佛跳墙');
-    assert.equal(byCls(sh.el, 'rep-none').textContent, '食谱里没有「佛跳墙」');
-    await type(fid(sh.el, 'rep-q'), '生抽');
-    fid(sh.el, 'rep-hit-0').click();
-    assert.equal(sh.title, '替换「生抽」');
-    assert.deepEqual(allCls(sh.el, 'rep-rec').map(r => [byCls(r, 'rep-rec-name').textContent, allCls(r, 'rep-row').map(x => x.textContent)]),
-      [['红烧肉', ['生抽 · 2 勺']], ['凉拌黄瓜', ['生抽 · 1 勺 · 最后淋']]]);
-    assert.equal(byCls(sh.el, 'rep-staple').textContent, '「生抽」是常备品，新名字也会标上。');
-    const to = fid(sh.el, 'rep-to');
-    assert.equal(to.value, '生抽');
-    assert.equal(document.activeElement, to);
-    fid(sh.el, 'rep-go').click();
-    assert.equal(byCls(sh.el, 'f-err').textContent, '和原来的一样');
-    await type(to, '  ');
-    fid(sh.el, 'rep-go').click();
-    assert.equal(byCls(sh.el, 'f-err').textContent, '写一个新名字');
-    // 返回：回到搜索，字还在
-    fid(sh.el, 'rep-back').click();
-    assert.deepEqual([byCls(sh.el, 'rep-1').hidden, fid(sh.el, 'rep-q').value, sh.title], [false, '生抽', '食材替换']);
-    fid(sh.el, 'rep-hit-0').click();
-    // 「换成」在食谱列表上面（几十道食谱用到时输入框、出错的提示不会在屏幕外面）
-    const step2 = byCls(sh.el, 'rep-2').children;
-    const at = (el) => step2.indexOf(el);
-    assert.ok(at(byCls(sh.el, 'rep-to').parent) >= 0 && at(byCls(sh.el, 'rep-to').parent) < at(byCls(sh.el, 'rep-in')), '「换成」在前');
-    // 新名字这道菜里已经有了：说一句会有两行（不拦着）
-    const dup = byCls(sh.el, 'rep-dup');
-    assert.equal(dup.hidden, true);
-    await type(fid(sh.el, 'rep-to'), '盐');
-    assert.deepEqual([dup.hidden, dup.textContent], [false, '「红烧肉」里已经有「盐」，换了以后会有两行。']);
-    await type(fid(sh.el, 'rep-to'), '酱油');
-    assert.equal(dup.hidden, true);
-    key(fid(sh.el, 'rep-to'), 'Enter');
-    assert.equal(sh.open, false);
-    const all = () => Object.values(S().data.recipes).flatMap(r => r.ings.map(g => g.name));
-    assert.equal(all().filter(n => n === '酱油').length, 2);
-    assert.equal(all().includes('生抽'), false);
-    assert.ok(isStaple(S(), '酱油') && !isStaple(S(), '生抽'));
-    assert.equal(state.peekUndo(), '已在 2 道食谱里换掉「生抽」');
-    state.undo();
-    assert.equal(all().filter(n => n === '生抽').length, 2, '撤销：全回来');
-    assert.ok(isStaple(S(), '生抽') && !isStaple(S(), '酱油'));
   } finally { env.done(); }
 });
 

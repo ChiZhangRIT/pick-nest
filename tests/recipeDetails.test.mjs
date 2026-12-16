@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { addFromInput, editItem } from '../src/core/items.js';
 import { setStaple, isStaple, memoryId } from '../src/core/memory.js';
+import { renameIngredient } from '../src/core/ingredients.js';
 import * as state from '../src/core/state.js';
 import { STRINGS } from '../src/strings/recipes.js';
 import { STRINGS as ALL } from '../src/i18n.js';
@@ -605,7 +606,7 @@ test('食材替换先看：normName 一样的那几行（不是包含：「生�
   assert.deepEqual(replacePreview(s, ''), []);
 });
 
-test('食材替换：所有食谱里这几行一起改名，数量、单位、备注、key、不认识的字段不动；常备品跟着换；清单上的东西不改；再换一次什么也不变', () => {
+test('食材替换：所有食谱里这几行一起改名，数量、单位、备注、key、不认识的字段不动；只改食谱里的字（设置带过去是 renameIngredient）；清单上的东西不改；再换一次什么也不变', () => {
   const s = replaceSeed();
   setStaple(s, '生抽', true, now());
   addFromInput(s, 'l_groceries', '生抽', now());
@@ -615,7 +616,7 @@ test('食材替换：所有食谱里这几行一起改名，数量、单位、�
   assert.deepEqual([s.data.recipes.r_b.ings[1].name, s.data.recipes.r_b.ings[1].future], ['酱油', 1]);
   assert.equal(s.data.recipes.r_c.ings[0].name, '生抽王', '包含它的不算');
   assert.equal(s.data.recipes.r_d.ings[0].name, '生抽', '删掉的食谱不动');
-  assert.ok(isStaple(s, '酱油') && !isStaple(s, '生抽'), '常备品换到新名字');
+  assert.ok(!isStaple(s, '酱油') && isStaple(s, '生抽'), '常备品不动：带到新名字上是 core/ingredients.js 的 renameIngredient');
   assert.equal(s.data.items[itemId(s, 'l_groceries', '生抽')].name, '生抽', '清单上的不改');
   const at = s.data.recipes.r_a.updatedAt;
   assert.deepEqual(replaceIngredient(s, '生抽', '酱油', now()), { recipes: 0, rows: 0 });
@@ -645,14 +646,14 @@ test('食材替换只换写法（normName 一样）：名字改成新的写法�
   assert.equal(s.data.memory[memoryId('soy sauce')].staple, true);
 });
 
-test('食材替换在一次修改里，撤销一下全回来（食谱的名字、常备品）', () => {
+test('在食谱里改名（renameIngredient）在一次修改里，撤销一下全回来（食谱的名字、带过去的常备品）', () => {
   state.load({ storage: null });
   state.mutate(s => {
     s.data.recipes.r_a = normalizeRecord('recipes', { id: 'r_a', name: '红烧肉', updatedAt: 1, createdAt: 1, ings: [{ key: 'g_1', name: '生抽' }] });
     s.data.recipes.r_b = normalizeRecord('recipes', { id: 'r_b', name: '凉拌', updatedAt: 1, createdAt: 1, ings: [{ key: 'g_1', name: '生抽' }, { key: 'g_2', name: '醋' }] });
     setStaple(s, '生抽', true, Date.now());
   });
-  state.mutate(s => replaceIngredient(s, '生抽', '酱油', Date.now()), { undoLabel: '换了' });
+  state.mutate(s => renameIngredient(s, '生抽', '酱油', Date.now()), { undoLabel: '换了' });
   const S = state.getState();
   assert.deepEqual([liveRecipe(S, 'r_a').ings[0].name, liveRecipe(S, 'r_b').ings[0].name, isStaple(S, '酱油'), isStaple(S, '生抽')], ['酱油', '酱油', true, false]);
   assert.equal(state.undo(), '换了');

@@ -1,7 +1,7 @@
 // 第 21 步「别名 / 合并成一样」的页面（假 DOM + 真的 state.js，只用内存）：一样食材面板的「别名」一节和「拿掉」、「加别名」（选已有的 / 写新的、
 // 有自己设置的先问会并进来）、别名的面板（「是「藕」的别名」点了换成「藕」的、「不再是别名」）、「合并到…」（只在「食材」页打开的面板里）、
 // 「食材」页别名在那一样的一行里（搜别名也找得到）、提示条撤销、食谱页点「莲藕」打开别名的面板、「加到清单」「生成购物清单」写「清单上叫「藕」」；
-// 繁体、英文界面。全是编的数据
+// 繁体、英文界面；面板里的「在食谱里改名」（2026-12-15：以前是「食谱」页的「食材替换」；改完问要不要设成别名）。全是编的数据
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as settingsView from '../src/views/settings.js';
@@ -12,7 +12,7 @@ import { addFromInput } from '../src/core/items.js';
 import { setStaple, memoryOf, canonicalKey } from '../src/core/memory.js';
 import { aliasInto, setIngredientCategory } from '../src/core/ingredients.js';
 import { saveIngredientFood } from '../src/core/estimate.js';
-import { rememberFood, foodOf } from '../src/core/foods.js';
+import { rememberFood, foodOf, liveFood, foodId } from '../src/core/foods.js';
 import { addEntry } from '../src/core/plan.js';
 import { addToListSheet } from '../src/ui/addToList.js';
 import { planListSheet } from '../src/ui/planList.js';
@@ -363,5 +363,126 @@ test('「合并到…」里写这一样自己的别名：说已经是它的别�
     const p = env.sheet();
     await type(fid(p.el, 'ali-q'), '藕片');
     assert.equal(byCls(p.el, 'ali-note').textContent, '「藕片」已经是「藕」的别名了。');
+  } finally { env.done(); }
+});
+
+// ---------- 在食谱里改名（2026-12-15：以前是「食谱」页左上角的「食材替换」） ----------
+const renRows = (sh) => allCls(sh.el, 'ing-ren').map(b => [byCls(b, 'rep-name').textContent, byCls(b, 'rep-n').textContent]);
+const renFid = (n) => 'ing-ren-' + hash64(n);
+
+test('面板的「在食谱里改名」：食谱里的几种写法一种一行，点了改名（用到它的食谱和那几行、空的和一样的不让改、会带过去的设置先说）；改完面板换成新名字的，再问要不要设成别名', async () => {
+  const env = setup();
+  try {
+    page(env);
+    const sh = await openRow(env, '莲藕');
+    assert.deepEqual(renRows(sh), [['莲藕', '1 道食谱']]);
+    const row = fid(sh.el, renFid('莲藕'));
+    assert.deepEqual([row.attrs['aria-label'], row.attrs['aria-haspopup']], ['莲藕，1 道食谱，在食谱里改名', 'dialog']);
+    assert.match(byCls(sh.el, 'ing-ren-help').textContent, /用上面的「加别名」/);
+    await row.click();
+    const r = env.sheet();
+    assert.equal(r.title, '改名「莲藕」');
+    const to = fid(r.el, 'rep-to');
+    assert.deepEqual([to.value, document.activeElement === to], ['莲藕', true], '原来的名字放好了，直接打新的');
+    assert.deepEqual(allCls(r.el, 'rep-rec').map(x => [byCls(x, 'rep-rec-name').textContent, allCls(x, 'rep-row').map(y => y.textContent)]),
+      [['莲藕排骨汤', ['莲藕 · 300 g']]]);
+    await fid(r.el, 'rep-go').click();
+    assert.equal(byCls(r.el, 'f-err').textContent, '和原来的一样');
+    await type(to, ' ');
+    await fid(r.el, 'rep-go').click();
+    assert.equal(byCls(r.el, 'f-err').textContent, '写一个新名字');
+    // 新名字这道菜里已经有了：说一句会有两行；会带过去哪几样设置
+    await type(to, '排骨');
+    assert.equal(byCls(r.el, 'rep-dup').textContent, '「莲藕排骨汤」里已经有「排骨」，换了以后会有两行。');
+    await type(to, '藕');
+    assert.deepEqual([byCls(r.el, 'rep-dup').hidden, byCls(r.el, 'rep-carry').textContent], [true, '「莲藕」的分类、营养会带到「藕」上。']);
+    await fid(r.el, 'rep-go').click();
+    await settle();
+    assert.equal(r.open, false);
+    assert.deepEqual(env.toasts[0], { msg: '「莲藕」改成了「藕」', undo: true });
+    // 食谱里没有「莲藕」了：问要不要设成「藕」的别名
+    const q = env.confirms.at(-1);
+    assert.deepEqual([q.title, q.message, q.confirmLabel, q.cancelLabel, q.danger],
+      ['把「莲藕」设成「藕」的别名？', '设成别名以后，清单上写「莲藕」也算成「藕」，分类、商店都用「藕」的。', '设成别名', '不用', undefined]);
+    assert.deepEqual(env.toasts.at(-1), { msg: '「莲藕」成了「藕」的别名', undo: true });
+    // 面板换成「藕」的：设置带过来了，别名里有「莲藕」，焦点在新名字那一行
+    assert.equal(sh.title, '藕');
+    assert.deepEqual(aliasNames(sh), ['莲藕', '藕片']);
+    assert.deepEqual(renRows(sh), [['藕', '2 道食谱']]);
+    assert.equal(document.activeElement, fid(sh.el, renFid('藕')));
+    assert.deepEqual([memoryOf(S(), '藕').categoryId, liveFood(S(), foodId('藕')).per.kcal], ['c_frozen', 80]);
+    assert.deepEqual(Object.values(S().data.recipes).flatMap(x => x.ings.map(g => g.name)).sort(), ['排骨', '藕', '藕', '葱'].sort());
+    // 撤销两次：别名、改名都回来
+    state.undo(); state.undo();
+    await settle();
+    assert.deepEqual([canonicalKey(S(), '莲藕'), memoryOf(S(), '莲藕').categoryId], ['莲藕', 'c_frozen']);
+    assert.ok(Object.values(S().data.recipes).some(x => x.ings.some(g => g.name === '莲藕')));
+  } finally { env.done(); }
+});
+
+test('改名以后问别名时选「不用」：只改了名字、设置带了过去，旧的不是别名；旧的还有食谱用着的不问；没有食谱用的食材没有「在食谱里改名」', async () => {
+  const env = setup();
+  env.answer = false;
+  try {
+    page(env);
+    let sh = await openRow(env, '莲藕');
+    await fid(sh.el, renFid('莲藕')).click();
+    let r = env.sheet();
+    await type(fid(r.el, 'rep-to'), '荷藕');
+    await fid(r.el, 'rep-go').click();
+    await settle();
+    assert.equal(env.confirms.length, 1);
+    assert.deepEqual([canonicalKey(S(), '莲藕'), memoryOf(S(), '荷藕').categoryId, memoryOf(S(), '莲藕').categorySet], ['莲藕', 'c_frozen', undefined]);
+    assert.equal(sh.title, '荷藕');
+    assert.equal(env.toasts.at(-1).msg, '「莲藕」改成了「荷藕」');
+    sh.close();
+    // 「藕」的写法里「藕片」是别名、「藕」自己也用着：改「藕片」不问
+    state.mutate(s => { saveRecipe(s, null, { name: '凉拌藕片', ings: [{ name: '藕片' }] }, now()); });
+    sh = await openRow(env, '藕');
+    assert.deepEqual(renRows(sh), [['藕', '1 道食谱'], ['藕片', '1 道食谱']]);
+    await fid(sh.el, renFid('藕片')).click();
+    r = env.sheet();
+    await type(fid(r.el, 'rep-to'), '藕丁');
+    await fid(r.el, 'rep-go').click();
+    await settle();
+    assert.equal(env.confirms.length, 1, '「藕」还有食谱用着：不问');
+    assert.equal(sh.title, '藕', '面板还是「藕」的');
+    assert.deepEqual(renRows(sh), [['藕', '1 道食谱']]);
+    assert.equal(document.activeElement, fid(sh.el, renFid('藕')), '点的那一行没了：焦点给这一节的第一行');
+    sh.close();
+    // 只在清单上的：没有这一节
+    state.mutate(s => { addFromInput(s, L, '鸡蛋', now()); });
+    await settle();
+    sh = await openRow(env, '鸡蛋');
+    assert.ok(!byCls(sh.el, 'ing-rename'));
+  } finally { env.done(); }
+});
+
+test('食谱页点食材的名字打开的面板里也能改名；繁体、英文界面的说法', async () => {
+  let env = setup();
+  try {
+    env.mount(recipeView, { name: 'recipe', id: env.ids.fry });
+    await find(env.main, el => cls(el, 'rcp-ing-btn') && el.textContent.includes('葱')).click();
+    const sh = env.sheet();
+    assert.deepEqual(renRows(sh), [['葱', '1 道食谱']]);
+  } finally { env.done(); }
+  env = setup({ lang: 'zh-Hant-TW' });
+  try {
+    page(env);
+    const sh = await openRow(env, '莲藕');
+    assert.equal(byCls(byCls(sh.el, 'ing-rename'), 'group-h').textContent, '在食譜裡改名');
+    await fid(sh.el, renFid('莲藕')).click();
+    assert.equal(env.sheet().title, '改名「莲藕」');
+    assert.equal(fid(env.sheet().el, 'rep-go').textContent, '改名');
+  } finally { env.done(); }
+  env = setup({ lang: 'en' });
+  try {
+    page(env);
+    const sh = await openRow(env, '莲藕');
+    assert.equal(fid(sh.el, renFid('莲藕')).attrs['aria-label'], '莲藕, 1 recipe, rename in recipes');
+    await fid(sh.el, renFid('莲藕')).click();
+    const r = env.sheet();
+    await type(fid(r.el, 'rep-to'), '藕');
+    assert.equal(byCls(r.el, 'rep-carry').textContent, 'The category, nutrition of “莲藕” will move to “藕”.');
   } finally { env.done(); }
 });

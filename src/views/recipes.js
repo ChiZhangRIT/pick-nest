@@ -6,7 +6,8 @@
 // 宽屏双栏时在左栏（params.pane === 'list'）：右栏正在看 / 编辑的那道（params.selected）高亮。
 // 第 11 步：卡片上写着标签，右边一个购物车按钮直接打开「加到清单」（ui/addToList.js；点卡片别的地方照旧打开这道食谱：
 // 按钮在链接外面，不能套在 <a> 里）；搜索框下面按标签筛选（core/recipes.js 的 usedTags 列用到的、searchRecipes 的 tags 筛：
-// 一组里任一、两组都要；选的也记在这次打开期间）；左上角「食材替换」（ui/replaceIngredient.js）。
+// 一组里任一、两组都要；选的也记在这次打开期间）。以前左上角的「食材替换」2026-12-15 挪进了「设置 → 食材」一样食材的面板（「在食谱里改名」）：
+// 食谱页点食材的名字打开的也是那个面板，看着一道食谱时就改得到。
 // 数据变了先比一下要画的东西（卡片、筛选）有没有变，没变不重画：加到清单、标常备品这种和食谱无关的修改，不把焦点从刚点的购物车上弄丢。
 // 第 12 步：有成品图的卡片左边一张圆角小图（ui/photo.js：这一页的 object URL 页面清理时放掉；本机没有、在下载的是淡淡的占位）。
 // 标签：预设存的是键，卡片、筛选上一律用 tagLabel 按界面语言写出来；筛选记的是 tagId（同一个标签不管哪种语言的写法都是一个）。
@@ -25,7 +26,6 @@ import { collatorFor } from '../core/group.js';
 import { formatQty } from '../core/parse.js';
 import { composing, isNewKey, isTextField } from '../ui/form.js';
 import { addToListSheet } from '../ui/addToList.js';
-import { replaceSheet } from '../ui/replaceIngredient.js';
 import { photoPool } from '../ui/photo.js';
 import { tagSheet } from '../ui/tagSheet.js';
 import { aiImportSheet } from '../ui/aiImport.js';
@@ -66,8 +66,6 @@ export function render(main, params, ctx, deps = {}) {
   const clearBtn = h('button.link-btn.rcp-fclear', { type: 'button', hidden: true, dataset: { fid: 'rcp-fclear' }, onclick: () => clearFilter() }, t('rcp.filterClear'));
   const manageBtn = h('button.link-btn.rcp-tagmgr', { type: 'button', dataset: { fid: 'rcp-tagmgr' }, onclick: () => { tagMgr = tagSheet(ctx); } }, t('rcp.tagManage'));
   const toolsEl = h('div.rcp-ftools', null, clearBtn, manageBtn);
-  // 「食材替换」：还没有食谱时不画（没有可换的）
-  const replaceBtn = h('button.tb-btn.rcp-replace', { type: 'button', dataset: { fid: 'rcp-replace' }, onclick: () => replaceSheet(ctx) }, t('rcp.replace'));
   let lastSig = null;
   function drawBody() {
     const collator = collatorFor(ctx.lang());
@@ -83,7 +81,6 @@ export function render(main, params, ctx, deps = {}) {
     const sig = JSON.stringify([all, q, sel, used, params.selected || null, ctx.lang(), hits.map(({ recipe: r, ings }) => [r.id, r.name, r.servings, r.ings.length, recipeTags(r), ings, r.photo && r.photo.sha256])]);
     if (sig === lastSig) return;
     lastSig = sig;
-    replaceBtn.hidden = !all;
     // 还没有食谱时也能先建标签，之后在编辑食谱时选用。
     toolsEl.hidden = false;
     found.textContent = (q || filtering) && all ? (hits.length ? t('rcp.foundN', { n: hits.length }) : q ? t('rcp.notFound', { q }) : t('rcp.filterNone')) : '';
@@ -186,7 +183,7 @@ export function render(main, params, ctx, deps = {}) {
 
   main.append(
     topBar(
-      replaceBtn,
+      h('span'),
       h('span.tb-group', null,
         // 字放在 span 里：英文的字长，窄的手机上只留图标（styles.css），读屏照样念 aria-label
         h('button.tb-btn.rcp-ai', { type: 'button', 'aria-label': t('ai.import'), dataset: { fid: 'rcp-ai' }, onclick: () => openAi() }, icon('spark'), h('span.tb-label', null, t('ai.import'))),

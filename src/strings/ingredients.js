@@ -1,5 +1,6 @@
 // 「设置 → 食材」（第 20 步）：食材的列表（views/ingredients.js）、一样食材的面板（ui/ingredientSheet.js：分类、营养、一个多重、常备品、常去的商店、忘掉），
-// 食谱页点一样食材的读屏名字；第 21 步的别名（面板里的「别名」一节、「加别名」「合并到…」的选择面板、别名自己的面板）。「指定成…」「自己填」「用回自动认的」的字沿用 strings/estimate.js 的。
+// 食谱页点一样食材的读屏名字；第 21 步的别名（面板里的「别名」一节、「加别名」「合并到…」的选择面板、别名自己的面板）；
+// 2026-12-15 的「在食谱里改名」（面板里一节、改名的面板 ui/replaceIngredient.js、改完问要不要设成别名）。「指定成…」「自己填」「用回自动认的」的字沿用 strings/estimate.js 的。
 // 繁體（台灣）用台灣用語：設定、分類、營養、儲存、刪除、封存，熱量寫「大卡」；数和单位之间是不折行的空格 \u00a0。
 // 英文单复数：en(一个, 多个)，只用 {n}、{name}（i18n 测试用示例变量查得到的）
 const en = (one, many) => (v) => (Number(v.n) === 1 ? one : many).replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? String(v[k]) : m));
@@ -63,6 +64,15 @@ export const STRINGS = {
     'ing.aliasCarry': '「{name}」的 {n} 个别名也一起过来。',
     'ing.aliasSet': '「{alias}」成了「{into}」的别名',
     'ing.part.aliases': '别名（都变回独立的）',
+    // 在食谱里改名（2026-12-15：以前是「食谱」页的「食材替换」）
+    'ing.rename': '在食谱里改名', 'ing.renameN': '{n} 道食谱', 'ing.renameLabel': '{name}，{n} 道食谱，在食谱里改名',
+    'ing.renameHelp': '把食谱里写的字换掉，数量、单位、备注不变；分类、营养这些设置跟着带到新名字上。只是叫法不同、两种写法都要留着的，用上面的「加别名」。',
+    'ing.renTitle': '改名「{name}」', 'ing.renTo': '换成', 'ing.renHelp': '这些食谱里的这几行一起改名，数量、单位、备注不变。清单上已有的东西不改。',
+    'ing.renIn': '用到它的食谱', 'ing.renGo': '改名', 'ing.err.renTo': '写一个新名字', 'ing.err.renSame': '和原来的一样',
+    'ing.renDone': '「{name}」改成了「{to}」',
+    'ing.renDup': '{recipes}里已经有「{name}」，换了以后会有两行。', 'ing.renDupN': '{n} 道食谱里已经有「{name}」，换了以后会有两行。', 'ing.renDupName': '「{name}」',
+    'ing.renCarry': '「{name}」的{parts}会带到「{to}」上。',
+    'ing.renAliasLead': '设成别名以后，清单上写「{alias}」也算成「{into}」，分类、商店都用「{into}」的。', 'ing.renAliasNo': '不用',
   },
 
   'zh-Hant-TW': {
@@ -120,6 +130,14 @@ export const STRINGS = {
     'ing.aliasCarry': '「{name}」的 {n} 個別名也一起過來。',
     'ing.aliasSet': '「{alias}」成了「{into}」的別名',
     'ing.part.aliases': '別名（都變回獨立的）',
+    'ing.rename': '在食譜裡改名', 'ing.renameN': '{n} 道食譜', 'ing.renameLabel': '{name}，{n} 道食譜，在食譜裡改名',
+    'ing.renameHelp': '把食譜裡寫的字換掉，數量、單位、備註不變；分類、營養這些設定跟著帶到新名稱上。只是叫法不同、兩種寫法都要留著的，用上面的「加別名」。',
+    'ing.renTitle': '改名「{name}」', 'ing.renTo': '換成', 'ing.renHelp': '這些食譜裡的這幾行一起改名，數量、單位、備註不變。清單上已有的東西不會改。',
+    'ing.renIn': '用到它的食譜', 'ing.renGo': '改名', 'ing.err.renTo': '填一個新名稱', 'ing.err.renSame': '和原本的一樣',
+    'ing.renDone': '「{name}」改成了「{to}」',
+    'ing.renDup': '{recipes}裡已經有「{name}」，換了以後會有兩行。', 'ing.renDupN': '{n} 道食譜裡已經有「{name}」，換了以後會有兩行。', 'ing.renDupName': '「{name}」',
+    'ing.renCarry': '「{name}」的{parts}會帶到「{to}」上。',
+    'ing.renAliasLead': '設成別名以後，清單上寫「{alias}」也算成「{into}」，分類、商店都用「{into}」的。', 'ing.renAliasNo': '不用',
   },
 
   en: {
@@ -177,5 +195,16 @@ export const STRINGS = {
     'ing.aliasCarry': en('Its {n} other name comes along too.', 'Its {n} other names come along too.'),
     'ing.aliasSet': '“{alias}” is now another name for “{into}”',
     'ing.part.aliases': 'other names (they become separate again)',
+    'ing.rename': 'Rename in Recipes', 'ing.renameN': en('{n} recipe', '{n} recipes'),
+    'ing.renameLabel': en('{name}, {n} recipe, rename in recipes', '{name}, {n} recipes, rename in recipes'),
+    'ing.renameHelp': 'Changes the name written in your recipes; amounts, units and notes stay, and settings like category and nutrition move to the new name. If both names should stay, use Add a Name above instead.',
+    'ing.renTitle': 'Rename “{name}”', 'ing.renTo': 'New name', 'ing.renHelp': 'These lines are renamed in every recipe; amounts, units and notes stay. Items already on your lists don’t change.',
+    'ing.renIn': 'Recipes that use it', 'ing.renGo': 'Rename', 'ing.err.renTo': 'Enter a new name', 'ing.err.renSame': 'That’s the same name',
+    'ing.renDone': 'Renamed “{name}” to “{to}”',
+    'ing.renDup': '“{name}” is already in {recipes}, so it will appear twice there.',
+    'ing.renDupN': en('“{name}” is already in {n} recipe, so it will appear twice there.', '“{name}” is already in {n} recipes, so it will appear twice in each.'),
+    'ing.renDupName': '“{name}”',
+    'ing.renCarry': 'The {parts} of “{name}” will move to “{to}”.',
+    'ing.renAliasLead': 'Then “{alias}” on your lists counts as “{into}” too, with the category and store of “{into}”.', 'ing.renAliasNo': 'Keep Separate',
   },
 };
