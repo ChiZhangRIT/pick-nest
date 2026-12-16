@@ -6,6 +6,8 @@ import * as searchView from '../src/views/search.js';
 import * as state from '../src/core/state.js';
 import { normalizeRecord } from '../src/core/store.js';
 import { createList, setArchived } from '../src/core/lists.js';
+import { saveRecipe } from '../src/core/recipes.js';
+import { setIngredientCategory, aliasInto } from '../src/core/ingredients.js';
 import { setLang, t } from '../src/i18n.js';
 import { Element, all, find, installDom } from './helpers/dom.mjs';
 
@@ -50,9 +52,10 @@ function setup({ page, params = {}, lang = 'zh-Hans' }) {
     navigate: (p, o) => env.navs.push(p), back: (p) => env.navs.push('back:' + p), replaceHash: (p) => env.hashes.push(p),
     sheet(content, opts = {}) {
       const el = new Element('dialog');
-      const api = { el, body: el, opts, open: true,
+      const api = { el, body: el, opts, open: true, title: opts.title,
         close() { if (!api.open) return; api.open = false; env.sheets = env.sheets.filter(x => x !== api); if (opts.onClose) opts.onClose(); },
-        tryClose() { if (!opts.beforeClose || opts.beforeClose() !== false) api.close(); } };
+        tryClose() { if (!opts.beforeClose || opts.beforeClose() !== false) api.close(); },
+        setTitle(x) { api.title = x; } };
       const node = typeof content === 'function' ? content(api) : content;
       if (node) el.append(node);
       if (opts.foot) el.append(...opts.foot);
@@ -90,7 +93,7 @@ test('搜索：还没写搜索词时说明怎么搜、焦点在搜索框；打�
     await env.type('雞蛋');
     assert.equal(env.input(), input, '输入框不重画');
     assert.deepEqual(env.hashes, ['/search?q=' + encodeURIComponent('雞蛋')]);
-    assert.equal(byCls(env.main, 'search-found').textContent, '找到 2 样');
+    assert.equal(byCls(env.main, 'search-found').textContent, '找到 2 样东西');
     assert.equal(byCls(env.main, 'search-found').attrs.role, 'status');
     const heads = allCls(env.main, 'sr-list');
     assert.deepEqual(heads.map(a => [a.attrs.href, byCls(a, 'sr-list-name').textContent, !!byCls(a, 'tag')]),
@@ -159,3 +162,89 @@ test('搜索：点圆圈勾掉 / 放回去（和清单页一样），已买的�
     assert.ok(cls(byCls(env.main, 'search-found'), 'sr-only'));
   } finally { env.done(); }
 });
+
+// ---------- 也搜食谱、食材（2026-12-15） ----------
+/** 食谱：芥末虾球（虾仁、火龙果、美乃滋）、火龙果沙拉、六道「虾」的菜；食材：「红龙果」是「火龙果」的别名、自己选了分类 */
+function seedMore(s) {
+  let clock = 2000;
+  const now = () => (clock += 10);
+  saveRecipe(s, null, { name: '芥末虾球', ings: [{ name: '虾仁' }, { name: '火龙果' }, { name: '美乃滋' }], tags: { cuisine: [], style: ['宴客'] } }, now());
+  saveRecipe(s, null, { name: '火龙果沙拉', ings: [{ name: '火龙果' }, { name: '酸奶' }] }, now());
+  for (const n of ['白灼虾', '油焖虾', '虾饺', '虾仁炒蛋', '椒盐虾', '醉虾']) saveRecipe(s, null, { name: n, ings: [{ name: '虾' }] }, now());
+  setIngredientCategory(s, '火龙果', 'c_produce', now());
+  aliasInto(s, '红龙果', '火龙果', now());
+}
+
+test('搜索也搜食谱、食材：清单在前，再是「食谱」（点了进那道食谱，名字对上的在前，没对上名字的写「用到：…」）、「食材的设置」（分类、别名，搜别名也找得到；点了打开那一样的面板）；找到几样分开说', async () => {
+  const env = setup({ page: 'search' });
+  try {
+    state.mutate(seedMore);
+    await settle();
+    await env.type('火龙果');
+    assert.equal(byCls(env.main, 'search-found').textContent, '找到 2 道食谱、1 样食材');
+    const rcp = allCls(env.main, 'sr-rcp');
+    assert.deepEqual(rcp.map(a => [byCls(a, 'rcp-name').textContent, byCls(a, 'rcp-meta').textContent]),
+      [['火龙果沙拉', '用到：火龙果'], ['芥末虾球', '用到：火龙果']], '名字对上的在前；食材里也有的写「用到」（和「食谱」页一样）');
+    assert.equal(rcp[1].attrs.href, '#/r/' + Object.values(S().data.recipes).find(r => r.name === '芥末虾球').id);
+    assert.deepEqual(all(rcp[1], el => el.tag === 'mark').map(m => m.textContent), ['火龙果']);
+    assert.deepEqual(allCls(env.main, 'sr-kind').map(x => x.textContent), ['食谱', '食材的设置']);
+    const ing = allCls(env.main, 'sr-ing');
+    assert.deepEqual(ing.map(b => [byCls(b, 'rcp-name').textContent, byCls(b, 'rcp-meta').textContent]), [['火龙果', '蔬果 · 别名：红龙果']]);
+    // 搜别名：食材那一组找得到它是别名的那一样（食谱照「食谱」页的搜法按字搜）
+    await env.type('红龙果');
+    assert.deepEqual(allCls(env.main, 'sr-ing').map(b => byCls(b, 'rcp-name').textContent), ['火龙果']);
+    assert.equal(allCls(env.main, 'sr-rcp').length, 0);
+    // 点食材：打开那一样的面板（有「合并到…」），关了焦点回到那一行
+    await allCls(env.main, 'sr-ing')[0].fire('click');
+    const sh = env.sheets.at(-1);
+    assert.equal(sh.title, '火龙果');
+    assert.ok(find(sh.el, el => el.dataset && el.dataset.fid === 'ing-merge'), '和「食材」页一样有「合并到…」');
+    sh.close();
+    await settle();
+    assert.equal(document.activeElement, allCls(env.main, 'sr-ing')[0]);
+    // 清单里也有的：清单那组在最前
+    state.mutate(s => { s.data.items.i_dg = normalizeRecord('items', { id: 'i_dg', listId: 'l_groceries', name: '火龙果', status: 'need', updatedAt: 9 }); });
+    await env.type('火龙果');
+    assert.equal(byCls(env.main, 'search-found').textContent, '找到 1 样东西、2 道食谱、1 样食材');
+    const kids = byCls(env.main, 'search-body').children;
+    assert.ok(byCls(kids[0], 'sr-list'), '第一组是清单');
+    assert.ok(cls(kids[1], 'sr-kind-rcp') && cls(kids[2], 'sr-kind-ing'));
+  } finally { env.done(); }
+});
+
+test('搜索：食谱多了先列 5 道，「显示全部 n 道」就地展开、焦点给第 6 道；换了搜索词又收起来；繁体、英文的说法', async () => {
+  let env = setup({ page: 'search' });
+  try {
+    state.mutate(seedMore);
+    await settle();
+    await env.type('虾');
+    assert.equal(allCls(env.main, 'sr-rcp').length, 5);
+    const btn = byCls(env.main, 'sr-more');
+    assert.equal(btn.textContent, '显示全部 7 道');
+    await btn.fire('click');
+    assert.equal(allCls(env.main, 'sr-rcp').length, 7);
+    assert.equal(byCls(env.main, 'sr-more'), undefined);
+    assert.equal(document.activeElement, allCls(env.main, 'sr-rcp')[5], '焦点给接着的那一道');
+    await env.type('虾仁');
+    await env.type('虾');
+    assert.equal(allCls(env.main, 'sr-rcp').length, 5, '换了搜索词：收起来');
+  } finally { env.done(); }
+  env = setup({ page: 'search', lang: 'zh-Hant-TW' });
+  try {
+    state.mutate(seedMore);
+    await settle();
+    assert.equal(env.input().attrs.placeholder, '搜尋清單、食譜、食材');
+    await env.type('火龍果');
+    assert.equal(byCls(env.main, 'search-found').textContent, '找到 2 道食譜、1 樣食材');
+    assert.deepEqual(allCls(env.main, 'sr-kind').map(x => x.textContent), ['食譜', '食材的設定']);
+  } finally { env.done(); }
+  env = setup({ page: 'search', lang: 'en' });
+  try {
+    state.mutate(seedMore);
+    await settle();
+    await env.type('虾');
+    assert.equal(byCls(env.main, 'search-found').textContent, 'Found 7 recipes, 2 ingredients', '虾、虾仁');
+    assert.equal(byCls(env.main, 'sr-more').textContent, 'Show All 7 Recipes');
+  } finally { env.done(); }
+});
+

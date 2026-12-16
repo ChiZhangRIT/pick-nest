@@ -548,6 +548,10 @@ body[data-layout="phone"][data-tabs="1"] #toast { bottom: calc(68px + env(safe-a
 .sr-list-ic { width: 28px; height: 28px; border-radius: 8px; font-size: 16px; }
 .sr-list-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sr-later { flex: none; }
+/* 也搜食谱、食材（2026-12-15）：组名是字（不是清单的图标），一行和「食谱」页的卡片一样两行字；行之间一条线（和清单那组、「食谱」页一样） */
+.sr-kind { color: var(--ink-2); }
+.sr-list-rcp > li + li > .group-row::before, .sr-list-ing > li + li > .group-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--line); }
+.sr-more { margin: 2px 4px 0; }
 /* 命中的字：底色标出来（<mark> 里只有文字） */
 mark { padding: 0 1px; border-radius: 3px; background: var(--hl); color: inherit; }
 
