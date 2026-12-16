@@ -11,6 +11,7 @@ import { deletedRecord, itemId, normalizeRecord, hash64, normName, canon } from 
 import { saveRecipe, addRecipeToList, liveRecipe, tagId, isTagHidden, tagChoices, customTags } from '../src/core/recipes.js';
 import { addFromInput, totalLabel } from '../src/core/items.js';
 import { setStaple, isStaple } from '../src/core/memory.js';
+import { aliasInto } from '../src/core/ingredients.js';
 import { itemSheet } from '../src/ui/itemEditor.js';
 import { deletedFid } from '../src/ui/tagSheet.js';
 import { setLang, t } from '../src/i18n.js';
@@ -608,6 +609,51 @@ test('清单页：数量是自己加的 + 各道菜的（同单位相加，不�
     itemSheet(env.ctx, itemId(S(), L, '牛奶'));
     assert.ok(find(env.sheet().el, el => el.tag === 'label' && el.textContent === '数量'));
     assert.equal(byCls(env.sheet().el, 'need-list'), undefined);
+  } finally { env.done(); }
+});
+
+test('编辑面板「来自食谱」：菜名是那道食谱的链接（有没存的修改先问）；食谱后来改了、里面没有这一样了说一句；食谱删掉了只是字', async () => {
+  const env = setup({ seed: (s) => {
+    const ids = seedRecipes(s);
+    const r = s.data.recipes[ids.hsr];
+    addRecipeToList(s, r, { listId: L, keys: r.ings.filter(g => ['五花肉', '洋葱'].includes(g.name)).map(g => g.key), source: 'a:1' }, now());
+    return ids;
+  } });
+  try {
+    env.mount(listView, { name: 'list', id: L });
+    itemSheet(env.ctx, itemId(S(), L, '洋葱'));
+    let sh = env.sheet();
+    let link = byCls(sh.el, 'need-link');
+    assert.deepEqual([link.tag, link.attrs.href, link.textContent], ['a', '#/r/' + env.ids.hsr, '红烧肉']);
+    assert.equal(byCls(sh.el, 'need-gone'), undefined, '食谱里还有洋葱');
+    await link.fire('click');
+    await settle();
+    assert.deepEqual([sh.open, env.navs.at(-1), env.confirms.length], [false, '/r/' + env.ids.hsr, 0], '没改什么：直接去');
+    // 改了数量再点：先问放不放弃
+    itemSheet(env.ctx, itemId(S(), L, '洋葱'));
+    sh = env.sheet();
+    const qtyIn = byCls(sh.el, 'qty-in');
+    qtyIn.value = '3'; await qtyIn.fire('input');
+    env.answer = false;
+    await byCls(sh.el, 'need-link').fire('click');
+    await settle();
+    assert.deepEqual([env.confirms.at(-1).message, sh.open, env.navs.length], ['放弃没保存的修改？', true, 1], '选了继续编辑：不走');
+    sh.close();
+    // 食谱里把洋葱改成了红葱头：清单上的还是当时加的，说一句
+    state.mutate(s => { const r = s.data.recipes[env.ids.hsr]; s.data.recipes[r.id] = { ...r, ings: r.ings.map(g => (g.name === '洋葱' ? { ...g, name: '红葱头' } : g)), updatedAt: now() }; });
+    itemSheet(env.ctx, itemId(S(), L, '洋葱'));
+    sh = env.sheet();
+    assert.equal(byCls(sh.el, 'need-gone').textContent, '食谱里现在没有它了：这一份是当时加的，不要的话拿掉');
+    sh.close();
+    // 设成别名就是同一样：不说
+    state.mutate(s => { aliasInto(s, '洋葱', '红葱头', now()); });
+    itemSheet(env.ctx, itemId(S(), L, '洋葱'));
+    assert.equal(byCls(env.sheet().el, 'need-gone'), undefined);
+    env.sheet().close();
+    // 食谱删掉了：菜名只是字
+    state.mutate(s => { s.data.recipes[env.ids.hsr] = deletedRecord(s.data.recipes[env.ids.hsr], now()); });
+    itemSheet(env.ctx, itemId(S(), L, '五花肉'));
+    assert.deepEqual([byCls(env.sheet().el, 'need-link'), byCls(env.sheet().el, 'need-label').textContent], [undefined, '红烧肉']);
   } finally { env.done(); }
 });
 

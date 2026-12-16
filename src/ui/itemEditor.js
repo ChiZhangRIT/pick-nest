@@ -3,7 +3,8 @@
 // 点「保存」才存，只交改过的字段（别的设备同时改的其它字段留着）；规则在 core/items.js（validateItemPatch、editAndMove：改和移在一起做，
 // 合并到那边同名的一条时这次改的落在留下来的那条上）。删除和关面板一样，有没存的修改先问（closeThen）。
 // 食谱加进来的（needs）：数量那一项叫「自己加的」（改的只是它），下面「来自食谱」列出每道菜的那一份（红烧肉 500 g），每份能拿掉（点「保存」才算，
-// 交 dropNeeds），再下面一句「清单上显示一共：2 个 + 500 g」跟着改的数量、拿掉的份数变。
+// 交 dropNeeds），再下面一句「清单上显示一共：2 个 + 500 g」跟着改的数量、拿掉的份数变。菜名是那道食谱的链接（食谱还在时；有没存的修改先问），
+// 食谱后来改了、里面已经没有这一样了（「火龙果」改成了「红龙果」）说一句：清单上的是当时加的，不跟着食谱变。
 // 面板不在页面里：数据变了页面重画不会打断输入。
 import { h, icon } from './dom.js';
 import { t } from '../i18n.js';
@@ -11,6 +12,7 @@ import { field, showErr, discardGuard, closeThen, onEnter } from './form.js';
 import { liveItem, liveList, validateItemPatch, editAndMove, moveConflict, categoryFits, cleanUrl, needsOf, totalLabel } from '../core/items.js';
 import { formatQty, readQty, stepQty, qtyLabel, UNIT_SUGGESTIONS } from '../core/parse.js';
 import { liveRecipe } from '../core/recipes.js';
+import { canonicalKey } from '../core/memory.js';
 import { liveEntry } from '../core/plan.js';
 import { fmtPlanDay } from '../core/dates.js';
 import { listName, categoryName, live, byOrder } from '../core/store.js';
@@ -73,6 +75,14 @@ export function itemSheet(ctx, itemId) {
     const e = key.startsWith('p:') ? liveEntry(st, key.slice(2).replace(/#\d+$/, '')) : null;
     const dish = n.label.trim() || (r && r.name.trim()) || t('item.needUnnamed');
     const label = e ? dish + ' · ' + fmtPlanDay(e.date, ctx.lang()) : dish;
+    // 加的时候食谱里写的名字（needs.name，和清单上的不一样时才记）、清单上现在的名字，食谱里一样也对不上才算没有了；
+    // 是不是同一样按 canonicalKey（设了别名的也算）
+    const ks = new Set([n.name, it.name].filter(Boolean).map(x => canonicalKey(st, x)));
+    const gone = !!r && !r.ings.some(g => ks.has(canonicalKey(st, g.name)));
+    const go = r ? closeThen(ctx, () => dirty(), () => s, () => ctx.navigate('/r/' + r.id)) : null;
+    const name = r ? h('a.need-link', { href: '#/r/' + r.id, dataset: { fid: 'need-go-' + key },
+      onclick: (/** @type {any} */ ev) => { if (ev && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button)) return; if (ev && ev.preventDefault) ev.preventDefault(); go(); } }, label)
+      : h('span', null, label);
     const x = h('button.icon-btn.need-x', { type: 'button', 'aria-label': t('item.needRemove', { name: label }), dataset: { fid: 'need-x-' + key }, onclick: () => {
       dropped.add(key);
       li.hidden = true;
@@ -82,7 +92,8 @@ export function itemSheet(ctx, itemId) {
       const next = rest.find(y => needRows.indexOf(y) > i) || rest[rest.length - 1];
       (next ? next.x : qtyIn).focus();
     } }, icon('x'));
-    const li = h('li.need-row', { dataset: { key } }, h('span.need-label', null, label), h('span.need-qty', null, qtyLabel(n.qty, n.unit)), x);
+    const li = h('li.need-row', { dataset: { key } }, h('span.need-label', null, name, gone ? h('span.need-gone', null, t('item.needGone')) : null),
+      h('span.need-qty', null, qtyLabel(n.qty, n.unit)), x);
     return { li, x };
   });
   function paintTotal() {
